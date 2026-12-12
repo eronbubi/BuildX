@@ -1,6 +1,6 @@
 'use strict';
 // Subscription plan and price. Claude Code stores which plan an account has, but no payments. The
-// price is therefore the list price of that plan, unless the user saved one with `/BuildX abo`.
+// price is therefore the list price of that plan, unless the user saved one with `/ultracore abo`.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -11,13 +11,17 @@ const PLANS = {
   max: { title: 'Max', price: 100 },
   ultra: { title: 'Ultra', price: 200 },
 };
-const DAY = 86400e3;
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; }
 }
 
-const savedFile = (home) => path.join(home, 'buildx.json');
+const savedFile = (home) => path.join(home, 'buildx', 'buildx.json');
+
+function save(home, values) {
+  fs.mkdirSync(path.dirname(savedFile(home)), { recursive: true });
+  fs.writeFileSync(savedFile(home), JSON.stringify({ ...readJson(savedFile(home)), ...values }, null, 2) + '\n');
+}
 
 function planName(account) {
   const text = `${account.organizationRateLimitTier || ''} ${account.organizationType || ''}`.toLowerCase();
@@ -37,39 +41,37 @@ function load(home) {
     name,
     title: plan ? plan.title : '',
     price,
+    fullWindow: saved.fullWindow || 0, // API value of a full 5-hour window, estimated by ultracore
     start: Date.parse(saved.start || account.subscriptionCreatedAt || '') || 0,
     label: `${plan ? `${plan.title}, ` : ''}$${price} pro Monat${saved.price ? '' : ' laut Preisliste'}`,
   };
 }
 
-// What the subscription cost from `from` to `to`: every monthly payment so far, or for a single
-// period its share of the monthly price.
-function paid(plan, from, to, prorated) {
+// What the subscription cost so far: one payment per month since it started.
+function paid(plan, from, to) {
   if (!plan.price) return 0;
-  if (prorated) return (plan.price * Math.max(0, to - Math.max(from, plan.start))) / DAY / (365.25 / 12);
   const first = new Date(plan.start || from);
   let payments = 0;
   while (new Date(first.getFullYear(), first.getMonth() + payments, first.getDate()).getTime() <= to) payments++;
   return plan.price * Math.max(1, payments);
 }
 
-// "/BuildX abo" shows the values, "/BuildX abo 100 2026-08-28" saves price and start date.
+// "/ultracore abo" shows the values, "/ultracore abo 100 2026-08-28" saves price and start date.
 function command(home, words) {
   if (words.length) {
     const price = Number(words[0].replace(/^\$/, ''));
     const date = (words[1] || '').replace(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/, (_, d, m, y) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`);
     const dateOk = !date || (/^\d{4}-\d{2}-\d{2}$/.test(date) && Date.parse(date));
     if (!(price > 0) || !dateOk || words.length > 2) {
-      return 'BuildX: So geht es: `/BuildX abo 100 2026-08-28` (Preis pro Monat in Dollar, Startdatum ist optional).';
+      return 'BuildX: So geht es: `/ultracore abo 100 2026-08-28` (Preis pro Monat in Dollar, Startdatum ist optional).';
     }
-    const saved = { ...readJson(savedFile(home)), price, ...(date ? { start: date } : {}) };
-    fs.writeFileSync(savedFile(home), JSON.stringify(saved, null, 2) + '\n');
+    save(home, { price, ...(date ? { start: date } : {}) });
   }
   const plan = load(home);
-  if (!plan.price) return 'BuildX: Kein Abo gefunden. Trag den Preis so ein: `/BuildX abo 100 2026-08-28`.';
+  if (!plan.price) return 'BuildX: Kein Abo gefunden. Trag den Preis so ein: `/ultracore abo 100 2026-08-28`.';
   const d = new Date(plan.start);
   const since = plan.start ? `, seit ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}` : '';
   return `BuildX-Abo${words.length ? ' gespeichert' : ''}: ${plan.label}${since}.`;
 }
 
-module.exports = { load, paid, command };
+module.exports = { load, save, paid, command };

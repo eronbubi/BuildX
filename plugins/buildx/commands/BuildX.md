@@ -1,6 +1,6 @@
 ---
-description: BuildX - API cost, tokens and working time per prompt, session, period or overall, plus subscription value and limits
-argument-hint: "[last | session | heute | 7d | monat | all [rows] | limits | abo]"
+description: BuildX - API cost, tokens, working time and more since your last prompt or for the whole session
+argument-hint: "[last | session]"
 allowed-tools: Bash(node:*)
 disable-model-invocation: true
 ---

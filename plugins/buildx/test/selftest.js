@@ -8,6 +8,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const SCRIPT = path.join(__dirname, '..', 'scripts', 'buildx.js');
+const ULTRACORE = path.join(__dirname, '..', 'scripts', 'ultracore.js');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'buildx-test-'));
 const project = path.join(home, 'projects', 'demo');
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -15,7 +16,7 @@ const FORK = '00000000-0000-4000-8000-000000000002';
 const T0 = Date.parse('2026-12-01T10:00:00Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
 
-const human = (s, text) => ({ type: 'user', timestamp: at(s), promptId: 'p' + s, origin: { kind: 'human' }, message: { role: 'user', content: text } });
+const human = (s, text) => ({ type: 'user', uuid: s + text, timestamp: at(s), promptId: 'p' + s, origin: { kind: 'human' }, message: { role: 'user', content: text } });
 const command = (s, name, args) => human(s, `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`);
 const result = (s) => ({ type: 'user', timestamp: at(s), message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } });
 const usage = (o = {}) => ({
@@ -97,18 +98,22 @@ try {
   has(fork, 'claude-future-9 (7 Tokens, kein Preis bekannt)');
   has(fork, 'Diese Session ist ein Fork: $37.20');
 
-  // The copied first task counts once, for the original session: 128.73 + 60
-  const all = run(FORK, 'all');
+  // ultracore: the copied first task counts once, for the original session: 128.73 + 60
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_SESSION_ID: '' };
+  const ultra = (...args) => execFileSync('node', [ULTRACORE, '--session', FORK, ...args], { encoding: 'utf8', env });
+  const dashboard = () => JSON.parse(fs.readFileSync(path.join(home, 'buildx', 'ultracore.html'), 'utf8').match(/const DATA = (.*);\n/)[1]);
+  const all = ultra();
   has(all, 'alle 2 Sessions');
-  has(all, '**API-Kosten:** $188.73 (unvollständig)');
+  has(all, '**API-Kosten:** $188.73');
   has(all, '**Arbeitszeit:** 3 min 10 s'); // 2 min 50 s + 20 s
-  has(all, '| 1 | My Title | 1.12.2026 | $128.73 |');
-  has(all, '| 2 | first task **(diese)** | 3.12.2026 | $60.00 | 2.0 Mio | 20 s |');
-  assert.strictEqual(run(FORK, 'alle sessions und rangliste'), all);
-  const top = run(FORK, 'all 1');
-  has(top, 'Top 1 von 2');
-  has(top, '| | Übrige 1 Sessions | | $60.00 |');
-  has(top, 'Diese Session liegt auf Platz 2.');
+  has(all, '| 1 | My Title | $128.73 | 2 min 50 s |');
+  has(all, '| 2 | first task | $60.00 | 20 s |');
+  has(all, '- Nachrichten: 3\n'); // first, second and fork task; the copy and /BuildX do not count
+  assert.deepStrictEqual(dashboard().ranking.map((r) => [r[0], r[4], r[6]]), [['My Title', '$128.73', false], ['first task', '$60.00', true]]);
+  const ultraCard = ultra('--card');
+  has(ultraCard, 'SendUserFile');
+  has(ultraCard, 'mcp__visualize__show_widget');
+  has(ultra('foo'), 'zeigt alle Statistiken');
 
   const hook = (prompt) => execFileSync('node', [path.join(__dirname, '..', 'hooks', 'short-command.js')], {
     encoding: 'utf8', input: JSON.stringify({ prompt, session_id: ID }), env: { ...process.env, CLAUDE_CONFIG_DIR: home },
@@ -118,18 +123,23 @@ try {
   assert.strictEqual(hook('/buildx:BuildX session'), '');
   assert.strictEqual(hook('Was macht /BuildX?'), '');
 
-  const cardOut = run(ID, '--card', 'all');
+  const cardOut = run(ID, '--card', 'session');
   has(cardOut, 'mcp__visualize__show_widget');
-  has(cardOut, '$188.73');
   has(cardOut, 'BuildX Plugin by Convergent');
-  has(cardOut, '["1. My Title (diese)",100,"$128.73","#f2a600","2 min 50 s"]');
-  has(cardOut, '<text>\n' + run(ID, 'all').trim() + '\n</text>');
+  has(cardOut, '>$128.73</text>');
+  has(cardOut, 'Kosten pro Prompt (2 Prompts)');
+  has(cardOut, '<text>\n' + session.trim() + '\n</text>');
   assert.ok(!run(ID, '--card', '5h').includes('<card>'));
+  // A title can contain HTML and must not become markup.
+  write(path.join(project, ID.replace(/1$/, '3') + '.jsonl'), [human(0, 'x "<b onclick=1>" </script> y'), reply(5, 'z1', 'claude-opus-5-5', { output: 10 })]);
+  const nasty = run(ID.replace(/1$/, '3'), '--card', 'last').match(/\n<card>([\s\S]*)<\/card>/)[1];
+  assert.strictEqual(nasty.split('</script>').length, 2);
+  assert.ok(!nasty.includes('<b onclick'));
 
-  // Limits, periods and subscription, in a separate home. Opus 5.5 output: 1M tokens = $20.
+  // Limits and subscription, in a separate home. Opus 5.5 output: 1M tokens = $20.
   const plan = path.join(home, 'plan');
   const write2 = (id, records) => write(path.join(plan, 'projects', 'demo', id + '.jsonl'), records);
-  const run2 = (...args) => execFileSync('node', [SCRIPT, '--session', ID, ...args], {
+  const run2 = (...args) => execFileSync('node', [ULTRACORE, '--session', ID, ...args], {
     encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: plan, CLAUDE_CODE_SESSION_ID: '' },
   });
   const refused = (s, type, reset) => ({
@@ -151,42 +161,24 @@ try {
   fs.writeFileSync(path.join(plan, '.claude.json'), JSON.stringify({
     oauthAccount: { organizationRateLimitTier: 'default_claude_max_5x', subscriptionCreatedAt: at(0) },
   }));
-  const lim = run2('limits');
-  has(lim, '**5-Stunden-Limit erreicht:** 1×');
-  has(lim, '**Wochenlimit erreicht:** 1×');
-  has(lim, 'rund 160 % zusammengezählt, in 3 Fenstern');
-  has(lim, '| Max (dein Plan) | 1× | gezählt |');
-  has(lim, '| Pro | 2× | geschätzt |'); // a fifth of Max: the windows with 100 % and 50 %
-  has(lim, '| Ultra | 0× | kein Limit |');
-  has(run2('--card', 'limits'), '["Limit-Treffer Pro",100,"2×"');
+  const lim = run2();
+  has(lim, '5-Stunden-Limit erreicht: 1×');
+  has(lim, 'Wochenlimit erreicht: 1×');
+  has(lim, '**5-h-Verbrauch:** ~160 %');
+  has(lim, 'Max (dein Plan) 1× (gezählt), Pro 2× (geschätzt), Ultra 0× (kein Limit)'); // Pro: the windows with 100 % and 50 %
+  has(lim, 'Längste Serie: 1 Tage am Stück');
+  // ultracore saves the value of a full window, so /BuildX can show the share: $160 of $100
+  const share = execFileSync('node', [SCRIPT, '--card', '--session', ID, 'session'], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: plan } });
+  has(share, '~160 %');
+  has(share, 'vom Monats-Abo');
   has(run2('abo'), 'Max, $100 pro Monat laut Preisliste, seit 1.12.2026');
   has(run2('abo', 'zehn'), 'So geht es');
   has(run2('abo', '80', '01.12.2026'), 'gespeichert: Max, $80 pro Monat, seit 1.12.2026');
 
   const { paid } = require('../scripts/subscription.js');
   const aug28 = new Date(2026, 7, 28).getTime();
-  assert.strictEqual(paid({ price: 100, start: aug28 }, 0, new Date(2026, 11, 12).getTime(), false), 400); // 28.8., 28.9., 28.10., 28.11.
-  const { parsePeriod } = require('../scripts/buildx.js');
-  const now = new Date(2026, 11, 12, 15).getTime();
-  const span = (...words) => { const p = parsePeriod(words, now); return p && [new Date(p.from).getDate(), new Date(p.to).getDate()]; };
-  assert.deepStrictEqual(span('heute'), [12, 13]);
-  assert.deepStrictEqual(span('gestern'), [11, 12]);
-  assert.deepStrictEqual(span('7d'), [6, 13]);
-  assert.deepStrictEqual(span('letzte', 'woche'), [6, 13]);
-  assert.strictEqual(span('5h'), null);
-  assert.strictEqual(span(), null);
-
-  // A session from today, to test a period from start to end.
-  const today = new Date(); today.setHours(0, 0, 1, 0);
-  const recent = (r, plus) => ({ ...r, timestamp: new Date(today.getTime() + plus).toISOString() });
-  write2(FORK, [recent(human(0, 'today'), 0), recent(reply(0, 'n1', 'claude-opus-5-5', { output: M }), 1)]);
-  const day1 = run2('heute');
-  has(day1, 'heute, Sessions: 1**');
-  has(day1, '**API-Kosten:** $20.00');
-  has(day1, '$20.00 API-Wert für $2.63 Abo, also 7.6×'); // 80 / 30.4375
-  has(run2('7d'), '| Tag | Kosten |');
-
-  for (const wrong of ['5h', 'session 5', 'all 5 6', 'all foo']) has(run(ID, wrong), 'Erlaubt:');
+  assert.strictEqual(paid({ price: 100, start: aug28 }, 0, new Date(2026, 11, 12).getTime()), 400); // 28.8., 28.9., 28.10., 28.11.
+  for (const wrong of ['5h', 'session 5', 'all', 'heute', 'limits']) has(run(ID, wrong), 'Erlaubt:');
   has(run('00000000-0000-4000-8000-00000000000f'), 'noch kein Transcript');
   console.log('BuildX selftest: all checks passed');
 } finally {

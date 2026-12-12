@@ -93,13 +93,15 @@ function analyze({ calls, hits, readings }, inside) {
     if (w) w.hit = true;
   }
 
+  let full = 0; // API value of a full window at the latest point in time
   for (const w of windows) {
     if (w.hit) { w.percent = 100; continue; }
     if (!points.length) continue;
     const nearest = [...points].sort((a, b) => Math.abs(a.time - w.start) - Math.abs(b.time - w.start)).slice(0, 3);
     // A window without a hit proves that the limit was at least as high as its value.
     const proven = windows.filter((x) => !x.hit && Math.abs(x.start - w.start) <= NEAR).map((x) => x.cost);
-    w.percent = Math.min(99, (100 * w.cost) / Math.max(median(nearest.map((p) => p.full)), ...proven));
+    full = Math.max(median(nearest.map((p) => p.full)), ...proven);
+    w.percent = Math.min(99, (100 * w.cost) / full);
   }
   const chosen = windows.filter((w) => inside(w.start));
   return {
@@ -108,6 +110,7 @@ function analyze({ calls, hits, readings }, inside) {
     windows: chosen,
     percent: chosen.reduce((sum, w) => sum + w.percent, 0),
     points: points.length,
+    full,
   };
 }
 

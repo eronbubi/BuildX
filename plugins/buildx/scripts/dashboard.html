@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BuildX Ultracore</title>
+<style>
+:root { color-scheme: light dark; --page: #f4f2ec; --card: #ffffff; --ink: #16181d; --soft: #686b73; --line: #e2dfd6; --cell: #eceae3; }
+@media (prefers-color-scheme: dark) { :root { --page: #101216; --card: #1a1d23; --ink: #f2f0ea; --soft: #9a9da6; --line: #2c3038; --cell: #262a32; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 60px; display: grid; gap: 20px; }
+h1 { font-size: 20px; margin: 0; } h1 b { color: #f47230; }
+h2 { font-size: 22px; margin: 0 0 16px; } h3 { font-size: 14px; margin: 0 0 10px; color: var(--soft); font-weight: 600; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 24px; min-width: 0; }
+.soft { color: var(--soft); }
+.hero { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 32px; align-items: center; margin-top: 20px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.kpi { border-radius: 10px; padding: 14px 16px; } .kpi strong { display: block; font-size: 26px; line-height: 1.25; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 18px; }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 20px; }
+.weeks { display: flex; align-items: flex-end; gap: 5px; height: 190px; }
+.weeks div { flex: 1; border-radius: 5px 5px 0 0; min-height: 2px; }
+.axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--soft); margin-top: 6px; }
+.heat { display: grid; grid-template-columns: 28px repeat(24, minmax(0, 1fr)); gap: 3px; font-size: 11px; color: var(--soft); align-items: center; }
+.heat i { aspect-ratio: 1; border-radius: 3px; background: var(--cell); }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 14px 24px; margin: 0; }
+.facts dt { color: var(--soft); font-size: 13px; } .facts dd { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 26px 32px; margin-top: 26px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 4px 0; font-size: 14px; }
+.row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { grid-column: 1 / -1; height: 7px; border-radius: 4px; background: var(--cell); } .bar div { height: 100%; border-radius: 4px; }
+.scroll { max-height: 520px; overflow: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; } th { text-align: left; color: var(--soft); font-weight: 600; position: sticky; top: 0; background: var(--card); }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); } td.n, th.n { text-align: right; white-space: nowrap; } td:nth-child(2) { min-width: 180px; }
+tr.me td { font-weight: 700; } .rank { display: inline-grid; place-items: center; min-width: 28px; height: 24px; border-radius: 6px; padding: 0 6px; background: var(--cell); }
+@media (max-width: 700px) { .hero { grid-template-columns: 1fr; justify-items: center; } .kpis { width: 100%; } .heat { gap: 1px; } .card { padding: 16px; } }
+@keyframes grow { from { transform: scaleY(0); } } @keyframes widen { from { width: 0; } }
+@media (prefers-reduced-motion: no-preference) { .weeks div { animation: grow .7s ease-out backwards; transform-origin: bottom; } .bar div { animation: widen .8s ease-out; } }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const DATA = "__DATA__";
+const C = ['#f47230', '#6a4ce2', '#00b894', '#257de0', '#ee7fac', '#f2a600', '#ec4647'];
+const app = document.getElementById('app');
+// el('div.card', { style, title }, child | text, ...): text always goes in as text, never as HTML
+function el(name, attrs = {}, ...children) {
+  const [tag, cls] = name.split('.');
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...children.filter((c) => c !== null && c !== undefined));
+  return e;
+}
+const num = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, "'");
+const card = (title, ...children) => el('section.card', {}, el('h2', {}, title), ...children);
+
+function bars(title, items, color) {
+  const max = Math.max(...items.map((x) => x[1]), 1e-9);
+  return el('div', {}, el('h3', {}, title), ...items.map(([label, value, shown], i) => el('div.row', { title: label },
+    el('span', {}, label), el('span', {}, shown || num(value)),
+    el('div.bar', {}, el('div', { style: `width:${value ? Math.max(1, (100 * value) / max) : 0}%;background:${color || C[i % C.length]}` })))));
+}
+
+function ring(parts, total) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const make = (name, attrs, text) => { const e = document.createElementNS(ns, name); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text) e.textContent = text; return e; };
+  const svg = make('svg', { viewBox: '0 0 40 40', width: 260, height: 260, fill: 'none', role: 'img', 'aria-label': `API-Kosten ${total}` });
+  let offset = 25;
+  for (const [, share, , color] of parts) {
+    const length = Math.max(0.3, share - 0.8);
+    if (share >= 0.5) svg.append(make('circle', { r: 15.9, cx: 20, cy: 20, stroke: color, 'stroke-width': 5.5, 'stroke-dasharray': `${length} ${100 - length}`, 'stroke-dashoffset': offset }));
+    offset -= share;
+  }
+  svg.append(make('text', { x: 20, y: 20.8, 'text-anchor': 'middle', fill: 'currentColor', 'font-size': total.length > 8 ? 4.4 : 5.4, 'font-weight': 700 }, total));
+  svg.append(make('text', { x: 20, y: 24.6, 'text-anchor': 'middle', fill: 'currentColor', opacity: 0.65, 'font-size': 2.3 }, 'API-Kosten'));
+  return svg;
+}
+
+app.append(el('section.card', {},
+  el('h1', {}, 'Build', el('b', {}, 'X'), ' Plugin by Convergent'), el('div.soft', {}, DATA.title),
+  el('div.hero', {}, ring(DATA.parts, DATA.total), el('div', {},
+    el('div.kpis', {}, ...DATA.kpis.map(([, color, label, value]) => el('div.kpi', { style: `background:${color}26;border-left:5px solid ${color};border-radius:0` }, el('span.soft', {}, label), el('strong', {}, value)))),
+    el('div.legend', {}, ...DATA.parts.map(([label, share, value, color]) => el('span', {}, el('span.dot', { style: `background:${color}` }), `${label} ${value} (${share > 0 && share < 1 ? '<1' : Math.round(share)} %)`)))))));
+
+const weekMax = Math.max(...DATA.weeks.map((w) => w[1]), 1e-9);
+const heatMax = Math.max(...DATA.heat.rows.flat(), 1);
+app.append(el('div.two', {},
+  card('Kosten pro Woche',
+    el('div.weeks', {}, ...DATA.weeks.map(([label, value, shown], i) => el('div', { title: `Woche ab ${label}: ${shown}`, style: `height:${(100 * value) / weekMax}%;background:${value === weekMax ? C[0] : C[3]};animation-delay:${i * 30}ms` }))),
+    el('div.axis', {}, el('span', {}, DATA.weeks[0][0]), el('span', {}, `Höchste Woche: ${DATA.weeks.find((w) => w[1] === weekMax)?.[2] || ''}`), el('span', {}, DATA.weeks[DATA.weeks.length - 1][0]))),
+  card('Wann du baust',
+    el('div.heat', {}, ...DATA.heat.rows.flatMap((row, d) => [el('span', {}, DATA.heat.days[d]),
+      ...row.map((n, h) => el('i', { title: `${DATA.heat.days[d]} ${h} Uhr: ${num(n)} Anfragen`, style: n ? `background:color-mix(in srgb, #f47230 ${Math.round(12 + 88 * Math.sqrt(n / heatMax))}%, var(--cell))` : '' }))]),
+      el('span', {}), ...Array.from({ length: 24 }, (_, h) => el('span', {}, h % 6 ? '' : String(h)))),
+    el('div.soft', { style: 'font-size:13px;margin-top:8px' }, 'API-Anfragen nach Wochentag und Uhrzeit'))));
+
+if (DATA.limits) app.append(card('Limits', el('div.two', {},
+  bars('5-Stunden-Limit erreicht, nach Plan', DATA.limits.plans.map(([name, hits, kind]) => [name, hits, `${num(hits)}× (${kind})`])),
+  bars('So voll waren deine 5-Stunden-Fenster', DATA.limits.ranges))));
+
+const medals = ['#f2a600', '#9aa3ad', '#b87333'];
+app.append(card(`Rangliste: alle ${DATA.ranking.length} Sessions`, el('div.scroll', { tabindex: 0 }, el('table', {},
+  el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Session'), el('th', {}, 'Start'), el('th.n', {}, 'Arbeitszeit'), el('th.n', {}, 'Tokens'), el('th.n', {}, 'Kosten'))),
+  el('tbody', {}, ...DATA.ranking.map(([title, start, work, tokens, cost, , me], i) => el(me ? 'tr.me' : 'tr', {},
+    el('td', {}, el('span.rank', { style: medals[i] ? `background:${medals[i]};color:#16181d;font-weight:700` : '' }, String(i + 1))),
+    el('td', {}, me ? `${title} (diese)` : title), el('td', {}, start), el('td.n', {}, work), el('td.n', {}, tokens), el('td.n', {}, cost))))))));
+
+DATA.sections.forEach((section, i) => {
+  const lists = section.bars.filter((b) => b.items.length);
+  app.append(card(section.title,
+    el('dl.facts', {}, ...section.facts.filter((f) => f[1]).map(([label, value]) => el('div', {}, el('dt', {}, label), el('dd', {}, value)))),
+    lists.length ? el('div.lists', {}, ...lists.map((b, j) => bars(b.title, b.items, C[(i + j) % C.length]))) : null));
+});
+app.append(el('div.soft', { style: 'font-size:13px' }, DATA.note));
+</script>
+</body>
+</html>

@@ -101,7 +101,7 @@ try {
   // ultracore: the copied first task counts once, for the original session: 128.73 + 60
   const env = { ...process.env, CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_SESSION_ID: '' };
   const ultra = (...args) => execFileSync('node', [ULTRACORE, '--session', FORK, ...args], { encoding: 'utf8', env });
-  const dashboard = () => JSON.parse(fs.readFileSync(path.join(home, 'buildx', 'ultracore.html'), 'utf8').match(/const DATA = (.*);\n/)[1]);
+  const dashboard = () => JSON.parse(fs.readFileSync(path.join(home, 'buildx', 'ultracore.html'), 'utf8').match(/const DATA = (.*);\r?\n/)[1]);
   const all = ultra();
   has(all, 'alle 2 Sessions');
   has(all, '**API-Kosten:** $188.73');

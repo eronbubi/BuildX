@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <sub>BuildX Plugin by Convergent</sub><br>
   <b>One command shows how long Claude worked, how many tokens it used<br>and what that would have cost on the Claude API.</b>
 </p>
 
@@ -49,7 +50,7 @@ In the Claude desktop app the report appears as a card in the chat, like the one
 
 The report is in German. The text version with made-up numbers:
 
-> **BuildX: ganze Session**
+> **BuildX Plugin by Convergent: ganze Session**
 >
 > - **Arbeitszeit:** 12 min 4 s (14:02 bis 14:31, total 29 min 10 s)
 > - **API-Kosten:** $3.10
@@ -94,4 +95,4 @@ node plugins/buildx/test/selftest.js
 
 ## License
 
-[MIT](LICENSE). BuildX is an independent project and not made by Anthropic.
+[MIT](LICENSE). BuildX Plugin by Convergent is an independent project and not made by Anthropic.

@@ -3,7 +3,7 @@
   <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
     <text x="64" y="150" font-size="84" font-weight="700" fill="#f5f3ee">Build<tspan fill="#e8794a">X</tspan></text>
     <text x="66" y="204" font-size="27" fill="#c9c6bf">What did that prompt cost?</text>
-    <text x="66" y="240" font-size="20" fill="#8f929a">Time, tokens and API cost for Claude Code</text>
+    <text x="66" y="240" font-size="20" fill="#8f929a">Plugin by Convergent for Claude Code</text>
   </g>
   <g font-family="Consolas, Menlo, monospace">
     <rect x="66" y="270" width="204" height="40" rx="8" fill="#262a32"/>
@@ -21,8 +21,8 @@
     <g font-size="17" fill="#45433e">
       <text x="672" y="188">Output</text><text x="672" y="222">Cache write</text><text x="672" y="256">Cache read</text><text x="672" y="290">New input</text>
     </g>
-    <g fill="#e8794a">
-      <rect x="790" y="174" width="200" height="16" rx="3"/><rect x="790" y="208" width="240" height="16" rx="3"/><rect x="790" y="242" width="178" height="16" rx="3"/><rect x="790" y="276" width="4" height="16" rx="2"/>
+    <g>
+      <rect fill="#f47230" x="790" y="174" width="200" height="16" rx="3"/><rect fill="#6a4ce2" x="790" y="208" width="240" height="16" rx="3"/><rect fill="#00b894" x="790" y="242" width="178" height="16" rx="3"/><rect fill="#257de0" x="790" y="276" width="4" height="16" rx="2"/>
     </g>
     <g font-size="17" fill="#45433e" text-anchor="end">
       <text x="1104" y="188">$1.00</text><text x="1104" y="222">$1.20</text><text x="1104" y="256">$0.89</text><text x="1104" y="290">$0.01</text>

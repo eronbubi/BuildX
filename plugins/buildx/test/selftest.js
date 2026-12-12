@@ -121,7 +121,8 @@ try {
   const cardOut = run(ID, '--card', 'all');
   has(cardOut, 'mcp__visualize__show_widget');
   has(cardOut, '$188.73');
-  has(cardOut, '["1. My Title (diese)",100,"$128.73","2 min 50 s"]');
+  has(cardOut, 'BuildX Plugin by Convergent');
+  has(cardOut, '["1. My Title (diese)",100,"$128.73","#f2a600","2 min 50 s"]');
   has(cardOut, '<text>\n' + run(ID, 'all').trim() + '\n</text>');
   assert.ok(!run(ID, '--card', '5h').includes('<card>'));
 

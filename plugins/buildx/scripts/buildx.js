@@ -371,7 +371,7 @@ function timeLine(spans, from) {
 function report({ title, s, time, notes }) {
   const unpriced = s.unknown.size ? ' (unvollständig)' : '';
   const out = [
-    `**BuildX: ${title}**`,
+    `**${BRAND}: ${title}**`,
     '',
     `- **Arbeitszeit:** ${time}`,
     `- **API-Kosten:** ${usd(s.cost)}${unpriced}`,
@@ -401,30 +401,46 @@ function report({ title, s, time, notes }) {
 
 const html = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+const BRAND = 'BuildX Plugin by Convergent';
+const COLORS = { output: '#f47230', write: '#6a4ce2', read: '#00b894', input: '#257de0', search: '#ee7fac' };
+const MEDALS = ['#f2a600', '#9aa3ad', '#b87333']; // places 1 to 3
+
 // The report as a small HTML fragment for Claude's show_widget tool. Claude has to repeat it, so it
 // stays short: a script draws the bars from compact data.
 function card({ title, s, work, rows = [], currentId }) {
-  const metric = (label, value, accent) => `<div><div style="font-size:13px;color:var(--text-secondary)">${label}</div>`
-    + `<div style="font-size:24px;font-weight:500${accent ? ';color:#d85a30' : ''}">${value}</div></div>`;
-  const parts = [['Output', s.costs.output], ['Cache geschrieben', s.costs.write], ['Cache gelesen', s.costs.read], ['Input neu', s.costs.input]];
-  if (s.searches) parts.push(['Websuche', s.costs.search]);
+  const tile = (icon, color, label, value) => `<div style="background:${color}22;border-radius:8px;padding:12px 14px">`
+    + `<div style="font-size:13px;color:var(--text-secondary)"><i class="ti ti-${icon}" style="color:${color};font-size:16px;vertical-align:-2px" aria-hidden="true"></i> ${label}</div>`
+    + `<div style="font-size:24px;font-weight:500">${value}</div></div>`;
+  const parts = [['Output', 'output'], ['Cache geschrieben', 'write'], ['Cache gelesen', 'read'], ['Input neu', 'input']];
+  if (s.searches) parts.push(['Websuche', 'search']);
+  // Each row: label, bar width in percent, cost, color, extra column.
   const bars = (list) => {
-    const max = Math.max(...list.map((x) => x[1])) || 1;
-    return list.map(([label, cost, extra]) => [label, Math.max(1, Math.round((100 * cost) / max)), usd(cost), ...(extra ? [extra] : [])]);
+    const max = Math.max(...list.map((x) => x.cost)) || 1;
+    return list.map((x) => [x.label, Math.max(1, Math.round((100 * x.cost) / max)), usd(x.cost), x.color, x.extra]);
   };
-  const data = [bars(parts)];
+  const share = (cost) => {
+    const percent = (100 * cost) / (s.cost || 1);
+    return percent > 0 && percent < 1 ? '<1 %' : `${Math.round(percent)} %`;
+  };
+  const data = [bars(parts.map(([label, key]) => ({ label, cost: s.costs[key], color: COLORS[key], extra: share(s.costs[key]) })))];
   if (rows.length) {
-    data.push(bars(rows.map((r, i) => [`${i + 1}. ${r.title}${r.id === currentId ? ' (diese)' : ''}`, r.cost, duration(r.work)])));
+    data.push(bars(rows.map((r, i) => ({
+      label: `${i + 1}. ${r.title}${r.id === currentId ? ' (diese)' : ''}`, cost: r.cost, color: MEDALS[i] || '#257de0', extra: duration(r.work),
+    }))));
   }
+  const stack = parts.filter(([, key]) => s.costs[key] > 0)
+    .map(([, key]) => `<div style="flex:${((100 * s.costs[key]) / s.cost).toFixed(1)};background:${COLORS[key]}"></div>`).join('');
   const models = [...s.models.keys()].map((m) => m.replace('claude-', ''));
   const foot = `${num(s.requests)} API-Anfragen, ${models.length > 3 ? `${models.length} Modelle` : models.join(', ')}${s.unknown.size ? ', Kosten unvollständig' : ''}`;
   return `<h2 class="sr-only">BuildX: ${html(title)}, ${usd(s.cost)}</h2>`
     + '<div style="background:var(--surface-2);border:0.5px solid var(--border);border-radius:12px;padding:1rem 1.25rem">'
-    + `<div style="font-size:14px;margin-bottom:12px"><b style="font-weight:500">Build<span style="color:#d85a30">X</span></b> <span style="color:var(--text-secondary)">${html(title)}</span></div>`
-    + `<div style="display:flex;flex-wrap:wrap;gap:12px 40px">${metric('Arbeitszeit', duration(work))}${metric('API-Kosten', usd(s.cost), true)}${metric('Tokens', short(s.total))}</div>`
+    + `<div style="font-size:16px;font-weight:500"><i class="ti ti-receipt" style="color:${COLORS.output};font-size:20px;vertical-align:-3px" aria-hidden="true"></i> ${BRAND}</div>`
+    + `<div style="font-size:13px;color:var(--text-secondary);margin:2px 0 14px">${html(title)}</div>`
+    + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">${tile('clock', COLORS.input, 'Arbeitszeit', duration(work))}${tile('coin', COLORS.output, 'API-Kosten', usd(s.cost))}${tile('stack-2', COLORS.write, 'Tokens', short(s.total))}</div>`
+    + `<div style="display:flex;gap:2px;height:16px;margin-top:16px;border-radius:4px;overflow:hidden">${stack}</div>`
     + '<div id="bx"></div>'
     + `<div style="font-size:12px;color:var(--text-secondary);margin-top:12px">${html(foot)}</div></div>`
-    + `<script>${JSON.stringify(data).replace(/</g, '\\u003c')}.forEach(l=>{const b=document.createElement('div');b.style.cssText='border-top:0.5px solid var(--border);margin-top:14px;padding-top:10px;font-size:13px';for(const [n,w,c,t] of l){const r=document.createElement('div');r.style.cssText='display:grid;grid-template-columns:minmax(0,'+(t?'5fr':'2fr')+') minmax(0,4fr) '+(t?'84px ':'')+'76px;gap:12px;align-items:center;padding:4px 0';const x=(v,s)=>{const e=document.createElement('span');e.textContent=v;e.style.cssText=s;r.append(e)};x(n,'overflow:hidden;text-overflow:ellipsis;white-space:nowrap');x('','height:12px;border-radius:0 4px 4px 0;background:#d85a30;width:'+w+'%');if(t)x(t,'text-align:right;color:var(--text-secondary)');x(c,'text-align:right');b.append(r)}bx.append(b)})</script>`;
+    + `<script>${JSON.stringify(data).replace(/</g, '\\u003c')}.forEach((l,i)=>{const b=document.createElement('div');b.style.cssText='margin-top:10px;font-size:13px'+(i?';border-top:0.5px solid var(--border);padding-top:10px':'');for(const [n,w,c,k,t] of l){const r=document.createElement('div');r.style.cssText='display:grid;grid-template-columns:10px minmax(0,5fr) minmax(0,4fr) 84px 76px;gap:10px;align-items:center;padding:4px 0';const x=(v,s)=>{const e=document.createElement('span');e.textContent=v;e.style.cssText=s;r.append(e);return e};x('','height:10px;border-radius:3px;background:'+k);x(n,'overflow:hidden;text-overflow:ellipsis;white-space:nowrap');const e=x('','height:12px;border-radius:0 4px 4px 0;background:'+k+';width:'+w+'%');matchMedia('(prefers-reduced-motion:reduce)').matches||e.animate([{width:0},{width:w+'%'}],{duration:700,easing:'ease-out'});x(t,'text-align:right;color:var(--text-secondary)');x(c,'text-align:right');b.append(r)}bx.append(b)})</script>`;
 }
 
 // What Claude gets to read when the report is shown as a card.

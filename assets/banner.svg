@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="BuildX: what did that prompt cost?">
+  <rect width="1200" height="360" rx="20" fill="#16181d"/>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="64" y="150" font-size="84" font-weight="700" fill="#f5f3ee">Build<tspan fill="#e8794a">X</tspan></text>
+    <text x="66" y="204" font-size="27" fill="#c9c6bf">What did that prompt cost?</text>
+    <text x="66" y="240" font-size="20" fill="#8f929a">Time, tokens and API cost for Claude Code</text>
+  </g>
+  <g font-family="Consolas, Menlo, monospace">
+    <rect x="66" y="270" width="204" height="40" rx="8" fill="#262a32"/>
+    <text x="84" y="297" font-size="20" fill="#e8794a">/BuildX session</text>
+  </g>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <rect x="640" y="48" width="496" height="264" rx="14" fill="#f5f3ee"/>
+    <g font-size="18" fill="#6b6861">
+      <text x="672" y="92">Working time</text><text x="856" y="92">API cost</text><text x="992" y="92">Tokens</text>
+    </g>
+    <g font-size="29" font-weight="700" fill="#16181d">
+      <text x="672" y="128">12 min</text><text x="856" y="128" fill="#c4552a">$3.10</text><text x="992" y="128">4.7 M</text>
+    </g>
+    <path d="M672 152H1104" stroke="#d9d5cb" stroke-width="2"/>
+    <g font-size="17" fill="#45433e">
+      <text x="672" y="188">Output</text><text x="672" y="222">Cache write</text><text x="672" y="256">Cache read</text><text x="672" y="290">New input</text>
+    </g>
+    <g fill="#e8794a">
+      <rect x="790" y="174" width="200" height="16" rx="3"/><rect x="790" y="208" width="240" height="16" rx="3"/><rect x="790" y="242" width="178" height="16" rx="3"/><rect x="790" y="276" width="4" height="16" rx="2"/>
+    </g>
+    <g font-size="17" fill="#45433e" text-anchor="end">
+      <text x="1104" y="188">$1.00</text><text x="1104" y="222">$1.20</text><text x="1104" y="256">$0.89</text><text x="1104" y="290">$0.01</text>
+    </g>
+  </g>
+</svg>

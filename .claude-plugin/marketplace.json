@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "buildx-local",
+  "description": "Local marketplace hosting the BuildX plugin",
+  "owner": { "name": "eronbubi" },
+  "plugins": [
+    {
+      "name": "buildx",
+      "description": "/BuildX [last | session | all] shows what the work would have cost on the API, how many tokens Claude used and how long it took, since your last prompt, for the whole session or for all sessions with a ranking.",
+      "category": "productivity",
+      "author": { "name": "eronbubi" },
+      "source": "./plugins/buildx"
+    }
+  ]
+}

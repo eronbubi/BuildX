@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // BuildX - API cost, tokens and duration of Claude Code sessions.
-// Usage: node buildx.js [--session <id>] [last | session | all [rows]]
+// Usage: node buildx.js [--card] [--session <id>] [last | session | all [rows]]
 //   last (default): since the last prompt the user typed
 //   session:        the whole session
 //   all:            every session together, plus a ranking by cost (20 rows unless given)
+//   --card: adds the report as an HTML card, with instructions for Claude to show it in the chat
 // Reads the session transcripts in ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects). Read-only.
 
 'use strict';
@@ -398,6 +399,50 @@ function report({ title, s, time, notes }) {
   return out.join('\n');
 }
 
+const html = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// The report as a small HTML fragment for Claude's show_widget tool. Claude has to repeat it, so it
+// stays short: a script draws the bars from compact data.
+function card({ title, s, work, rows = [], currentId }) {
+  const metric = (label, value, accent) => `<div><div style="font-size:13px;color:var(--text-secondary)">${label}</div>`
+    + `<div style="font-size:24px;font-weight:500${accent ? ';color:#d85a30' : ''}">${value}</div></div>`;
+  const parts = [['Output', s.costs.output], ['Cache geschrieben', s.costs.write], ['Cache gelesen', s.costs.read], ['Input neu', s.costs.input]];
+  if (s.searches) parts.push(['Websuche', s.costs.search]);
+  const bars = (list) => {
+    const max = Math.max(...list.map((x) => x[1])) || 1;
+    return list.map(([label, cost, extra]) => [label, Math.max(1, Math.round((100 * cost) / max)), usd(cost), ...(extra ? [extra] : [])]);
+  };
+  const data = [bars(parts)];
+  if (rows.length) {
+    data.push(bars(rows.map((r, i) => [`${i + 1}. ${r.title}${r.id === currentId ? ' (diese)' : ''}`, r.cost, duration(r.work)])));
+  }
+  const models = [...s.models.keys()].map((m) => m.replace('claude-', ''));
+  const foot = `${num(s.requests)} API-Anfragen, ${models.length > 3 ? `${models.length} Modelle` : models.join(', ')}${s.unknown.size ? ', Kosten unvollständig' : ''}`;
+  return `<h2 class="sr-only">BuildX: ${html(title)}, ${usd(s.cost)}</h2>`
+    + '<div style="background:var(--surface-2);border:0.5px solid var(--border);border-radius:12px;padding:1rem 1.25rem">'
+    + `<div style="font-size:14px;margin-bottom:12px"><b style="font-weight:500">Build<span style="color:#d85a30">X</span></b> <span style="color:var(--text-secondary)">${html(title)}</span></div>`
+    + `<div style="display:flex;flex-wrap:wrap;gap:12px 40px">${metric('Arbeitszeit', duration(work))}${metric('API-Kosten', usd(s.cost), true)}${metric('Tokens', short(s.total))}</div>`
+    + '<div id="bx"></div>'
+    + `<div style="font-size:12px;color:var(--text-secondary);margin-top:12px">${html(foot)}</div></div>`
+    + `<script>${JSON.stringify(data).replace(/</g, '\\u003c')}.forEach(l=>{const b=document.createElement('div');b.style.cssText='border-top:0.5px solid var(--border);margin-top:14px;padding-top:10px;font-size:13px';for(const [n,w,c,t] of l){const r=document.createElement('div');r.style.cssText='display:grid;grid-template-columns:minmax(0,'+(t?'5fr':'2fr')+') minmax(0,4fr) '+(t?'84px ':'')+'76px;gap:12px;align-items:center;padding:4px 0';const x=(v,s)=>{const e=document.createElement('span');e.textContent=v;e.style.cssText=s;r.append(e)};x(n,'overflow:hidden;text-overflow:ellipsis;white-space:nowrap');x('','height:12px;border-radius:0 4px 4px 0;background:#d85a30;width:'+w+'%');if(t)x(t,'text-align:right;color:var(--text-secondary)');x(c,'text-align:right');b.append(r)}bx.append(b)})</script>`;
+}
+
+// What Claude gets to read when the report is shown as a card.
+function withInstructions({ text, cardHtml }) {
+  if (!cardHtml) return `Print only this text to the user, unchanged:\n\n${text}`;
+  return [
+    'This is a finished BuildX report, as a card and as text. Show it to the user as the card:',
+    '1. Call the tool mcp__visualize__show_widget once. If it is deferred, load it with ToolSearch first. The card already follows the design rules, so do not call read_me.',
+    '   title: "buildx_report", loading_messages: ["Kassenzettel wird gedruckt"], widget_code: everything between <card> and </card>, unchanged.',
+    '2. Write nothing else: no text before or after the card, and do not repeat the numbers.',
+    'Only if that tool does not exist or fails, print everything between <text> and </text> unchanged, as normal markdown.',
+    '',
+    `<card>${cardHtml}</card>`,
+    '',
+    `<text>\n${text}\n</text>`,
+  ].join('\n');
+}
+
 // The time a fork worked itself: only spans with a call of its own, from the last copied call on.
 function ownSpans(spans, calls, copiedUntil) {
   return spans
@@ -456,17 +501,22 @@ async function reportAll(limit, currentId) {
       work: workTime(copiedUntil ? ownSpans(data.spans, calls, copiedUntil) : data.spans),
     });
   }
-  if (!rows.length) return 'BuildX: Es gibt noch keine Session mit API-Anfragen.';
+  if (!rows.length) return { text: 'BuildX: Es gibt noch keine Session mit API-Anfragen.' };
   rows.sort((a, b) => b.cost - a.cost);
   const from = rows.reduce((a, r) => Math.min(a, r.from), Infinity);
   const work = rows.reduce((a, r) => a + r.work, 0);
+  const title = `alle ${num(rows.length)} Sessions`;
+  const s = summarize(counted.values());
   const total = report({
-    title: `alle ${num(rows.length)} Sessions`,
-    s: summarize(counted.values()),
+    title,
+    s,
     time: `${duration(work)}, alle Sessions zusammengezählt (seit ${day(from)})`,
     notes: [],
   });
-  return `${total}\n\n${ranking(rows, limit, currentId)}`;
+  return {
+    text: `${total}\n\n${ranking(rows, limit, currentId)}`,
+    cardHtml: card({ title, s, work, rows: rows.slice(0, limit), currentId }),
+  };
 }
 
 // ---------- main ----------
@@ -474,8 +524,10 @@ async function reportAll(limit, currentId) {
 function parseArgs(argv) {
   const rest = [];
   let session = '';
+  let asCard = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--session') session = argv[++i] || '';
+    else if (argv[i] === '--card') asCard = true;
     else rest.push(argv[i]);
   }
   const words = rest.join(' ').toLowerCase().split(/[\s,]+/).filter(Boolean);
@@ -485,26 +537,23 @@ function parseArgs(argv) {
   if (numbers.length < 2 && names.some((w) => ALL_WORDS.includes(w)) && names.every((w) => ALL_WORDS.includes(w) || ALL_FILLERS.includes(w))) mode = 'all';
   else if (words.every((w) => LAST_WORDS.includes(w))) mode = 'last';
   else if (words.every((w) => SESSION_WORDS.includes(w))) mode = 'session';
-  return { session, mode, rows: Number(numbers[0]) || RANKING_ROWS, input: rest.join(' ').trim() };
+  return { session, asCard, mode, rows: Number(numbers[0]) || RANKING_ROWS, input: rest.join(' ').trim() };
 }
 
-async function main() {
-  const { session, mode, rows, input } = parseArgs(process.argv.slice(2));
+async function buildReport({ session, mode, rows, input }) {
   if (!mode) {
-    console.log(`BuildX kennt "${excerpt(input)}" nicht. Erlaubt: \`/BuildX last\` (seit letztem Prompt), \`/BuildX session\` (ganze Session) oder \`/BuildX all\` (alle Sessions mit Rangliste).`);
-    return;
+    return { text: `BuildX kennt "${excerpt(input)}" nicht. Erlaubt: \`/BuildX last\` (seit letztem Prompt), \`/BuildX session\` (ganze Session) oder \`/BuildX all\` (alle Sessions mit Rangliste).` };
   }
   const notes = [];
   let id = [session, process.env.CLAUDE_CODE_SESSION_ID].find((x) => SESSION_ID.test(x || ''));
-  if (mode === 'all') { console.log(await reportAll(rows, id)); return; }
+  if (mode === 'all') return reportAll(rows, id);
   if (!id) {
     id = newestSession();
     notes.push('Session-ID nicht erhalten, darum die neueste Session dieses Ordners genommen.');
   }
   const files = id ? findSessionFiles(id) : { main: [], extra: [] };
   if (!files.main.length) {
-    console.log('BuildX: Für diese Session gibt es noch kein Transcript.');
-    return;
+    return { text: 'BuildX: Für diese Session gibt es noch kein Transcript.' };
   }
 
   const data = newData();
@@ -512,7 +561,7 @@ async function main() {
   for (const f of files.extra) await readTranscript(f, data, false);
 
   if (mode === 'session') {
-    if (!data.calls.size) { console.log('BuildX: In dieser Session gab es noch keine API-Anfrage.'); return; }
+    if (!data.calls.size) return { text: 'BuildX: In dieser Session gab es noch keine API-Anfrage.' };
     const inherited = new Set();
     for (const parent of data.forkedFrom) {
       if (parent !== id) for (const c of await addOriginal(parent, data)) inherited.add(c);
@@ -522,22 +571,32 @@ async function main() {
     }
     const calls = [...data.calls.values()];
     const from = Math.min(...calls.map((c) => c.time), ...data.spans.map((x) => x.start));
-    console.log(report({ title: 'ganze Session', s: summarize(calls), time: timeLine(data.spans, from), notes }));
-    return;
+    const s = summarize(calls);
+    return {
+      text: report({ title: 'ganze Session', s, time: timeLine(data.spans, from), notes }),
+      cardHtml: card({ title: 'ganze Session', s, work: workTime(data.spans) }),
+    };
   }
 
   // The last prompt is the newest one that Claude has worked on; /BuildX itself never counts.
   const work = [...data.calls.values()].filter((c) => !c.buildx);
   const prompt = data.prompts.reverse().find((p) => work.some((c) => c.time >= p.time));
-  if (!prompt) { console.log('BuildX: Seit dem letzten Prompt gab es noch keine API-Anfrage.'); return; }
+  if (!prompt) return { text: 'BuildX: Seit dem letzten Prompt gab es noch keine API-Anfrage.' };
   const spans = data.spans
     .filter((x) => !x.buildx && x.end > prompt.time)
     .map((x) => ({ start: Math.max(x.start, prompt.time), end: x.end }));
-  console.log(report({
-    title: `seit letztem Prompt („${excerpt(prompt.text)}“)`,
-    s: summarize(work.filter((c) => c.time >= prompt.time)),
-    time: timeLine(spans, prompt.time), notes,
-  }));
+  const title = `seit letztem Prompt („${excerpt(prompt.text)}“)`;
+  const s = summarize(work.filter((c) => c.time >= prompt.time));
+  return {
+    text: report({ title, s, time: timeLine(spans, prompt.time), notes }),
+    cardHtml: card({ title, s, work: workTime(spans) }),
+  };
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const result = await buildReport(args);
+  console.log(args.asCard ? withInstructions(result) : result.text);
 }
 
 if (require.main === module) {

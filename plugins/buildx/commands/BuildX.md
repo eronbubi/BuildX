@@ -5,6 +5,6 @@ allowed-tools: Bash(node:*)
 disable-model-invocation: true
 ---
 
-!`node "${CLAUDE_PLUGIN_ROOT}/scripts/buildx.js" --session "${CLAUDE_SESSION_ID}" "$ARGUMENTS"`
+!`node "${CLAUDE_PLUGIN_ROOT}/scripts/buildx.js" --card --session "${CLAUDE_SESSION_ID}" "$ARGUMENTS"`
 
-The text above is the finished BuildX report. Print it to the user unchanged and in full, as normal markdown and not in a code block. Do not call any tool, do not calculate or add numbers, and write nothing before or after it.
+Follow the instructions above exactly. Do not call any other tool, and do not calculate or add numbers.

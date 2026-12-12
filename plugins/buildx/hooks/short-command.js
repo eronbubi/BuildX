@@ -9,10 +9,8 @@ try {
   const match = String(input.prompt || '').match(/^\s*\/buildx(?:\s+([\s\S]*))?$/i);
   if (match) {
     const script = path.join(__dirname, '..', 'scripts', 'buildx.js');
-    const report = execFileSync(process.execPath, [script, '--session', input.session_id || '', (match[1] || '').trim()], { encoding: 'utf8' });
-    const additionalContext = `The user ran the BuildX command. This is the finished report:\n\n${report}\n`
-      + 'Print the report once, unchanged and in full, as normal markdown and not in a code block. '
-      + 'Do not call any tool, do not calculate or add numbers, and write nothing before or after it.';
+    const report = execFileSync(process.execPath, [script, '--card', '--session', input.session_id || '', (match[1] || '').trim()], { encoding: 'utf8' });
+    const additionalContext = `The user ran the BuildX command. Follow these instructions exactly. Do not call any other tool, and do not calculate or add numbers.\n\n${report}`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
   }
 } catch (_) {}

@@ -45,7 +45,9 @@ Then start a new session, or type `/reload-plugins` in an open one.
 
 Claude Code lists the command as `/buildx:BuildX`. The short form works too, through a small hook.
 
-The report is in German. An example with made-up numbers:
+In the Claude desktop app the report appears as a card in the chat, like the one in the banner. Where cards are not available, such as in the terminal, Claude prints it as text.
+
+The report is in German. The text version with made-up numbers:
 
 > **BuildX: ganze Session**
 >
@@ -64,7 +66,7 @@ It also lists the cost per model, the share of subagents and the cost of web sea
 
 ## How it counts
 
-BuildX reads the transcripts that Claude Code keeps in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`). It changes nothing there and sends nothing to other services. The finished report goes into your chat, where Claude prints it.
+BuildX reads the transcripts that Claude Code keeps in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`). It changes nothing there and sends nothing to other services. The finished report goes into your chat, where Claude shows it.
 
 - **Tokens:** one API response is stored as several lines, and its usage is counted once. Subagents and `/compact` are included.
 - **Working time:** runs from a prompt to the last reply or tool result. Parallel subagents count once, and idle time between prompts is left out. Waiting for a permission prompt counts, because the transcript does not mark it.

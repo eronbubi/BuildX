@@ -118,6 +118,13 @@ try {
   assert.strictEqual(hook('/buildx:BuildX session'), '');
   assert.strictEqual(hook('Was macht /BuildX?'), '');
 
+  const cardOut = run(ID, '--card', 'all');
+  has(cardOut, 'mcp__visualize__show_widget');
+  has(cardOut, '$188.73');
+  has(cardOut, '["1. My Title (diese)",100,"$128.73","2 min 50 s"]');
+  has(cardOut, '<text>\n' + run(ID, 'all').trim() + '\n</text>');
+  assert.ok(!run(ID, '--card', '5h').includes('<card>'));
+
   for (const wrong of ['5h', 'session 5', 'all 5 6', 'all foo']) has(run(ID, wrong), 'Erlaubt:');
   has(run('00000000-0000-4000-8000-00000000000f'), 'noch kein Transcript');
   console.log('BuildX selftest: all checks passed');

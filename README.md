@@ -41,7 +41,7 @@ Then start a new session, or type `/reload-plugins` in an open one.
 |---|---|
 | `/BuildX` or `/BuildX last` | Everything since your last prompt |
 | `/BuildX session` | The whole session |
-| `/ultracore` | Every statistic of all your sessions, as a dashboard |
+| `/ultracore` | Every statistic of all your sessions, in one card |
 | `/ultracore abo 100 2026-08-28` | Saves your own subscription price per month and start date |
 
 Claude Code lists the commands as `/buildx:BuildX` and `/buildx:ultracore`. The short forms work too, through a small hook.
@@ -67,16 +67,16 @@ The card also shows requests, cache rate, the share of your 5-hour limit and mon
 
 ### Ultracore
 
-`/ultracore` reads all transcripts and opens a dashboard:
+`/ultracore` reads all transcripts and shows one large card:
 
 - Cost, tokens, working time and subscription value, with the cost per week
 - A heatmap of when you work, your longest streak and your records
 - Limit hits, how full your 5-hour windows were, and the same use on other plans
-- A ranking of all sessions
+- A ranking of your 20 most expensive sessions
 - Your messages, words and emojis, and what Claude says most
 - Tools, errors, MCP servers, subagents, skills, commands, files, lines of code and websites
 
-The dashboard is a local file, `~/.claude/buildx/ultracore.html`. It contains session titles and some of your messages, so look through it before you share it.
+The card contains session titles and some of your messages, so look through it before you share a screenshot.
 
 ## How it counts
 

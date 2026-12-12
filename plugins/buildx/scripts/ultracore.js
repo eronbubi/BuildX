@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// ultracore - every statistic of all sessions as one dashboard.
+// ultracore - every statistic of all sessions as one card.
 // Usage: node ultracore.js [--card] [--session <id>] [abo [price] [start]]
-// Reads all transcripts. Writes ultracore.html and buildx.json into ~/.claude/buildx.
+// Reads all transcripts. Writes only buildx.json into ~/.claude/buildx.
 'use strict';
-const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const core = require('./buildx.js');
@@ -14,6 +13,7 @@ const { widget, widths, COLORS } = require('./widget.js');
 const { num, usd, short, duration, day, startOfDay, summarize, workTime } = core;
 const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const WEEK = 7;
+const RANKING_ROWS = 20;
 
 // Reads every session. A fork repeats calls of its original session; they count once, for the
 // original, because sessions are read from oldest to newest.
@@ -113,12 +113,21 @@ function timing(calls) {
     streak = Math.max(streak, current);
     previous = key;
   }
-  const best = (map, value = (v) => v) => [...map].sort((a, b) => value(b[1]) - value(a[1]))[0];
+  const sortedBy = (map, value = (v) => v) => [...map].sort((a, b) => value(b[1]) - value(a[1]));
+  const best = (map, value) => sortedBy(map, value)[0];
   const topDay = best(days, (v) => v.cost);
   const topHour = best(hours);
   const topMonth = best(months);
+  const heatMax = Math.max(...heat.flat());
+  const perHour = Array.from({ length: 24 }, (_, h) => [`${h} Uhr`, heat.reduce((a, row) => a + row[h], 0)]);
+  const byCount = (list) => list.filter((x) => x[1]).sort((a, b) => b[1] - a[1]);
   return {
-    heat,
+    heat: heat.map((row) => row.map((n) => (n ? Math.max(1, Math.round(9 * Math.sqrt(n / heatMax))) : 0)).join('')),
+    lists: [
+      ['Stärkste Tage (Tokens)', sortedBy(days, (v) => v.tokens).slice(0, 5).map(([k, v]) => [day(k), v.tokens, short(v.tokens)])],
+      ['Anfragen pro Wochentag', byCount(heat.map((row, d) => [WEEKDAYS[d], row.reduce((a, b) => a + b, 0)]))],
+      ['Stärkste Stunden (Anfragen)', byCount(perHour).slice(0, 7)],
+    ],
     facts: [
       ['Aktive Tage', num(days.size)],
       ['Längste Serie', `${num(streak)} Tage am Stück`],
@@ -171,87 +180,85 @@ async function buildReport(currentId) {
   const models = [...s.models].sort((a, b) => b[1].cost - a[1].cost);
   const messages = all.sessions.map((r) => [r.title, activity.messages[r.id] || 0]).sort((a, b) => b[1] - a[1]);
 
-  const data = {
-    title,
-    total: usd(s.cost),
-    kpis,
-    parts,
-    weeks: weeks.map((w) => [day(w.start), w.cost, usd(w.cost)]),
-    heat: { days: WEEKDAYS, rows: when.heat },
-    limits: u.points ? { plans: plans.map((p) => [p.name, p.hits, p.kind]), ranges } : null,
-    ranking: all.sessions.map((r) => [r.title, day(r.from), duration(r.work), short(r.tokens), usd(r.cost), r.cost, r.id === currentId]),
-    sections: [
-      {
-        title: 'Überblick',
-        facts: [
-          ['Sessions', num(all.sessions.length)], ['Subagents', num(activity.totals.subagents)], ['Kosten der Subagents', usd(s.agentCost)],
-          ['Output von Claude', `${num(s.tokens.output)} Tokens`], ['davon Denken', `${num(s.tokens.thinking)} Tokens`],
-          ['Neuer Input', `${num(s.tokens.input)} Tokens`], ['Cache geschrieben', `${num(s.tokens.write)} Tokens`], ['Cache gelesen', `${num(s.tokens.read)} Tokens`],
-          ['Cache-Quote', core.cacheRate(s)], ['Web-Suchen über die API', num(s.searches)],
-          ['Output pro Token von dir', activity.totals.userTokens ? `${num(s.tokens.output / activity.totals.userTokens)} Tokens` : ''],
-          ['Transcripts auf der Festplatte', `${(activity.totals.sizeBytes / 1e9).toFixed(2)} GB`],
-          ...(paid ? [['Abo', `${usd(paid)} bisher (${plan.label})`]] : []),
-          ['5-Stunden-Limit erreicht', `${num(u.hits5h)}×`], ['Wochenlimit erreicht', `${num(u.hitsWeek)}×`],
-        ],
-        bars: [
-          { title: 'Kosten pro Modell', items: models.map(([name, m]) => [name.replace('claude-', ''), m.cost, s.unknown.has(name) ? 'kein Preis' : usd(m.cost)]) },
-          { title: 'Meiste Nachrichten', items: messages.slice(0, 6) },
-        ],
-      },
-      { title: 'Wann', facts: when.facts, bars: [] },
-      ...activity.sections,
-    ],
-    note: `Listenpreise von Anthropic, Stand ${core.PRICING.checked}. Es zählt, was als Transcript auf diesem Gerät liegt. Hintergrund-Aufrufe von Claude Code fehlen, real wären es meist ein paar Prozent mehr. `
-      + (u.points ? `5-Stunden-Prozente und Treffer anderer Pläne sind geschätzt, aus ${num(u.points)} Messpunkten; Wochenlimits anderer Pläne sind nicht berechnet.` : ''),
-  };
+  const cents = (n) => Math.round(n * 100) / 100;
+  const modelName = (name) => name.replace('claude-', '');
+  const nonEmpty = (lists) => lists.filter((x) => x[1].length);
+  const ranked = all.sessions.slice(0, RANKING_ROWS);
+  const rest = all.sessions.slice(RANKING_ROWS);
+  const place = all.sessions.findIndex((r) => r.id === currentId);
+  // [title, icon, facts, lists, heat]
+  const sections = [
+    ['Überblick', 'chart-donut', [
+      ['Sessions', num(all.sessions.length)], ['Subagents', num(activity.totals.subagents)], ['Kosten der Subagents', usd(s.agentCost)],
+      ['Output von Claude', `${num(s.tokens.output)} Tokens`], ['davon Denken', `${num(s.tokens.thinking)} Tokens`], ['Output der Subagents', `${num(s.agentOutput)} Tokens`],
+      ['Neuer Input', `${num(s.tokens.input)} Tokens`], ['Cache geschrieben', `${num(s.tokens.write)} Tokens`], ['Cache gelesen', `${num(s.tokens.read)} Tokens`],
+      ['Cache-Quote', core.cacheRate(s)],
+      ['Output pro Token von dir', activity.totals.userTokens ? `${num(s.tokens.output / activity.totals.userTokens)} Tokens` : ''],
+      ['Transcripts auf der Platte', `${(activity.totals.sizeBytes / 1e9).toFixed(2)} GB`],
+      ...(paid ? [['Abo bisher', `${usd(paid)} (${plan.label})`]] : []),
+    ], [
+      ['Kosten pro Modell', models.map(([name, m]) => [modelName(name), cents(m.cost), s.unknown.has(name) ? 'kein Preis' : usd(m.cost)])],
+      ['Tokens pro Modell', [...models].sort((a, b) => b[1].tokens - a[1].tokens).map(([name, m]) => [modelName(name), m.tokens, `${short(m.tokens)}, ${num(m.requests)} Anfragen`])],
+    ]],
+    ['Limits', 'gauge', [
+      ['5-Stunden-Limit erreicht', `${num(u.hits5h)}×`], ['Wochenlimit erreicht', `${num(u.hitsWeek)}×`],
+      ...(u.points ? [['5-Stunden-Verbrauch', `rund ${num(u.percent)} %`], ['5-Stunden-Fenster', num(u.windows.length)], ['Schnitt pro Fenster', `${num(u.percent / u.windows.length)} %`]] : []),
+    ], u.points ? [
+      ['5-Stunden-Limit erreicht, nach Plan', plans.map((p) => [p.name, p.hits, `${num(p.hits)}× (${p.kind})`])],
+      ['So voll waren die Fenster', ranges],
+    ] : []],
+    ['Sessions', 'trophy', [
+      ['Meiste Nachrichten', messages.length ? `${messages[0][0]} (${num(messages[0][1])})` : ''],
+      ['Nachrichten pro Session', (activity.totals.userMessages / all.sessions.length).toFixed(1)],
+      ['Diese Session', place < 0 ? '' : `Platz ${num(place + 1)} von ${num(all.sessions.length)}`],
+      ...(rest.length ? [[`Übrige ${num(rest.length)} Sessions`, usd(rest.reduce((a, r) => a + r.cost, 0))]] : []),
+    ], [
+      ['Rangliste nach Kosten', ranked.slice(0, RANKING_ROWS / 2).map((r, i) => [`${i + 1}. ${r.title}`, cents(r.cost), `${usd(r.cost)}, ${duration(r.work)}`])],
+      ['Rangliste, weitere Plätze', ranked.slice(RANKING_ROWS / 2).map((r, i) => [`${i + 1 + RANKING_ROWS / 2}. ${r.title}`, cents(r.cost), `${usd(r.cost)}, ${duration(r.work)}`])],
+      ['Meiste Tokens', [...all.sessions].sort((a, b) => b.tokens - a.tokens).slice(0, 5).map((r) => [r.title, r.tokens, `${short(r.tokens)}, ${num(r.requests)} Anfragen`])],
+      ['Meiste Nachrichten', messages.slice(0, 5)],
+    ]],
+    ['Wann', 'calendar', when.facts, when.lists, when.heat],
+    ...activity.sections,
+  ].map(([name, icon, facts, lists, heat]) => [name, icon, facts.filter((x) => x[1]), nonEmpty(lists), ...(heat ? [heat] : [])]);
 
-  const folder = path.join(core.CONFIG_HOME, 'buildx');
-  fs.mkdirSync(folder, { recursive: true });
-  const file = path.join(folder, 'ultracore.html');
-  const template = fs.readFileSync(path.join(__dirname, 'dashboard.html'), 'utf8');
-  fs.writeFileSync(file, template.replace('"__DATA__"', () => JSON.stringify(data).replace(/</g, '\\u003c')));
-
+  const note = `Listenpreise von Anthropic, Stand ${core.PRICING.checked}. Es zählt, was als Transcript auf diesem Gerät liegt. Hintergrund-Aufrufe von Claude Code fehlen, real wären es meist ein paar Prozent mehr.`
+    + (u.points ? ` 5-Stunden-Prozente und Treffer anderer Pläne sind geschätzt, aus ${num(u.points)} Messpunkten.` : '');
   const heights = widths(weeks.map((w) => w.cost));
-  const top = all.sessions.slice(0, 5);
-  const topWidths = widths(top.map((r) => r.cost));
   return {
-    file,
-    text: toText(data, file),
+    text: toText({ title, total: usd(s.cost), kpis, sections, note }),
     cardHtml: widget({
       title,
       total: usd(s.cost),
       parts,
       tiles: kpis,
       chart: { title: 'Kosten pro Woche', bars: weeks.map((w, i) => [`ab ${day(w.start)}: ${usd(w.cost)}`, heights[i]]) },
-      bars: { title: 'Teuerste Sessions', rows: top.map((r, i) => [`${i + 1}. ${r.title}`, topWidths[i], usd(r.cost)]) },
       facts: [],
-      foot: 'Alle Statistiken stehen im Dashboard.',
+      sections,
+      foot: note,
     }),
   };
 }
 
 // The same statistics as markdown, for places without cards.
-function toText(data, file) {
-  const out = [`**${core.BRAND}: ${data.title}**`, '', `- **API-Kosten:** ${data.total}`, ...data.kpis.map(([, , label, value]) => `- **${label}:** ${value}`)];
-  if (data.limits) out.push(`- **5-Stunden-Limit in den Plänen:** ${data.limits.plans.map(([name, hits, kind]) => `${name} ${num(hits)}× (${kind})`).join(', ')}`);
-  out.push('', '| # | Session | Kosten | Arbeitszeit |', '|---:|---|---:|---:|', ...data.ranking.slice(0, 10).map((r, i) => `| ${i + 1} | ${r[0]} | ${r[4]} | ${r[2]} |`));
-  for (const section of data.sections) {
-    out.push('', `**${section.title}**`, '', ...section.facts.filter((x) => x[1]).map(([label, value]) => `- ${label}: ${value}`));
-    for (const b of section.bars) if (b.items.length) out.push(`- ${b.title}: ${b.items.map(([label, n, shown]) => `${label} ${shown || num(n)}`).join(', ')}`);
+function toText({ title, total, kpis, sections, note }) {
+  const out = [`**${core.BRAND}: ${title}**`, '', `- **API-Kosten:** ${total}`, ...kpis.map(([, , label, value]) => `- **${label}:** ${value}`)];
+  for (const [name, , facts, lists] of sections) {
+    out.push('', `**${name}**`, '', ...facts.map(([label, value]) => `- ${label}: ${value}`));
+    for (const [heading, items] of lists) out.push(`- ${heading}: ${items.map(([label, n, shown]) => `${label} ${shown || num(n)}`).join('; ')}`);
   }
-  out.push('', data.note, '', `Dashboard: ${file}`);
+  out.push('', note);
   return out.join('\n');
 }
 
-function withInstructions({ text, cardHtml, file }) {
+function withInstructions({ text, cardHtml }) {
   if (!cardHtml) return `Print only this text to the user, unchanged:\n\n${text}`;
   return [
-    'This is a finished ultracore report. Show it like this, and write nothing yourself:',
-    '1. Call the tool SendUserFile once, to open the dashboard with all statistics:',
-    `   files: [${JSON.stringify(file)}], status: "normal", display: "render", caption: "Ultracore: alle Statistiken".`,
-    '2. Call the tool mcp__visualize__show_widget once. If it is deferred, load it with ToolSearch first. The card already follows the design rules, so do not call read_me.',
-    '   title: "ultracore_report", loading_messages: ["Alle Sessions werden gezählt"], widget_code: the content of the card element below, unchanged.',
-    'Only if neither tool exists or works, print the content of the text element below unchanged, as normal markdown.',
+    'This is a finished ultracore report, as a card and as text. Show it to the user as the card:',
+    '1. Call the tool mcp__visualize__show_widget once. If it is deferred, load it with ToolSearch first. The card already follows the design rules, so do not call read_me.',
+    '   title: "ultracore_report", loading_messages: ["Alle Sessions werden gezählt"], widget_code: the complete content of the card element below, unchanged. Leave nothing out, even though it is long.',
+    '2. Write nothing else: no text before or after the card, and do not repeat the numbers.',
+    'Only if that tool does not exist or fails, print the content of the text element below unchanged, as normal markdown.',
     '',
     `<card>${cardHtml}</card>`,
     '',

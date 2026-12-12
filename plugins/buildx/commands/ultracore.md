@@ -1,5 +1,5 @@
 ---
-description: BuildX ultracore - every statistic of all your sessions as a dashboard (cost, limits, ranking, tools, code, messages)
+description: BuildX ultracore - every statistic of all your sessions in one card (cost, limits, ranking, tools, code, messages)
 allowed-tools: Bash(node:*)
 disable-model-invocation: true
 ---

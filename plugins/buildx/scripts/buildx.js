@@ -294,7 +294,7 @@ async function addOriginal(parentId, data) {
 
 function summarize(calls) {
   const s = {
-    requests: 0, agentCost: 0, searches: 0, cost: 0,
+    requests: 0, agentCost: 0, agentOutput: 0, searches: 0, cost: 0,
     tokens: { output: 0, thinking: 0, input: 0, write: 0, read: 0 },
     costs: { output: 0, input: 0, write: 0, read: 0, search: 0 },
     models: new Map(), unknown: new Set(),
@@ -308,9 +308,11 @@ function summarize(calls) {
     for (const a of attemptsOf(call.model, call.usage)) {
       const t = tokensOf(a.usage);
       const key = modelKey(a.model);
-      const row = s.models.get(key) || { tokens: 0, cost: 0 };
+      const row = s.models.get(key) || { tokens: 0, cost: 0, requests: 0 };
       s.models.set(key, row);
+      row.requests++;
       s.tokens.output += t.output;
+      if (call.agent) s.agentOutput += t.output;
       s.tokens.thinking += t.thinking;
       s.tokens.input += t.input;
       s.tokens.write += t.write5m + t.write1h;

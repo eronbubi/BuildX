@@ -209,7 +209,7 @@ async function readFile(file) {
 }
 
 // ---------- result ----------
-// Sections for the dashboard: facts are [label, value], bars are { title, items: [label, count] }.
+// Sections for the card: [title, icon, facts, lists], facts: [label, value], lists: [title, [[label, count]]].
 function result() {
   const tpt = toolsPerTurn.length ? toolsPerTurn.reduce((a, b) => a + b, 0) / toolsPerTurn.length : 0;
   const sorted = [...turnDur].sort((a, b) => a - b);
@@ -218,9 +218,9 @@ function result() {
   const items = (map, n) => top(map, n);
   const userDay = top(uDay, 1)[0];
   const sections = [
-    {
-      title: 'Du',
-      facts: [
+    [
+      'Du', 'user',
+      [
         ['Nachrichten', fmt(uMsgs)], ['Wörter', fmt(uWords)], ['Zeichen', fmt(uChars)], ['Tokens (geschätzt)', fmt(uTok)],
         ['Längste Nachricht', `${fmt(uLongest)} Zeichen`], ['Bilder eingefügt', fmt(uImgs)],
         ['Deutsch / Englisch (grob)', `${fmt(uDe)} / ${fmt(uEn)}`], ['Ein-Wort-Nachrichten', fmt(uOneWord)],
@@ -230,15 +230,15 @@ function result() {
         ['Nachrichten nachts (0 bis 6 Uhr)', `${fmt(lateNight.length)}${lateNight.length ? `, späteste ${lateNight.sort().pop()}` : ''}`],
         ['Erste Nachricht', uFirst ? `„${uFirst.text}“ (${dayCH(dayKey(new Date(uFirst.ms)))})` : ''],
       ],
-      bars: [
-        { title: 'Häufigste Nachrichten', items: items(uTop, 8) },
-        { title: 'Deine Wörter', items: items(uKw, 10) },
-        { title: 'Deine Emojis', items: items(uEmoji, 8) },
+      [
+        ['Häufigste Nachrichten', items(uTop, 8)],
+        ['Deine Wörter', items(uKw, 10)],
+        ['Deine Emojis', items(uEmoji, 8)],
       ],
-    },
-    {
-      title: 'Claude',
-      facts: [
+    ],
+    [
+      'Claude', 'sparkles',
+      [
         ['Textantworten', fmt(cTexts)], ['Schnitt pro Antwort', `${fmt(cChars / Math.max(1, cTexts))} Zeichen`],
         ['Längste Antwort', `${fmt(cLongest)} Zeichen${cLongestDay ? ` (${dayCH(cLongestDay)})` : ''}`],
         ['Thinking-Blöcke', fmt(cThinking)], ['Antworten mit Frage am Ende', fmt(cQuestions)],
@@ -247,38 +247,38 @@ function result() {
         ['Längster Auftrag', `${Math.floor(longest / 3600)} h ${Math.floor((longest % 3600) / 60)} min`],
         ['Sichtbarer Text pro Token von dir', `${uTok ? (cChars / 3.75 / uTok).toFixed(1) : 0} Tokens`],
       ],
-      bars: [
-        { title: 'Das sagt Claude', items: top(cPhrase, 14).filter((x) => x[1]) },
-        { title: 'Claudes Emojis', items: items(cEmoji, 8) },
-        { title: 'Häufigste erste Wörter', items: items(cOpen, 8) },
+      [
+        ['Das sagt Claude', top(cPhrase, 14).filter((x) => x[1])],
+        ['Claudes Emojis', items(cEmoji, 8)],
+        ['Häufigste erste Wörter', items(cOpen, 8)],
       ],
-    },
-    {
-      title: 'Tools',
-      facts: [['Tool-Aufrufe', fmt(toolTotal)], ['Fehler', fmt(errors)], ['Workflows', fmt(workflows)], ['Websuchen', fmt(webSearch)], ['Bilder angeschaut', fmt(imgRead)]],
-      bars: [
-        { title: 'Meistgenutzte Tools', items: items(tools, 10) },
-        { title: 'Häufigste Fehler', items: items(errTypes, 4) },
-        { title: 'MCP-Server', items: top(mcp, 8).map(([k, v]) => [/^[0-9a-f-]{36}$/.test(k) ? `Connector ${k.slice(0, 8)}` : k, v]) },
-        { title: 'Subagent-Typen', items: items(agents, 6) },
-        { title: 'Skills', items: items(skills, 8) },
-        { title: 'Websites', items: items(domains, 8) },
+    ],
+    [
+      'Tools', 'tool',
+      [['Tool-Aufrufe', fmt(toolTotal)], ['Fehler', fmt(errors)], ['Workflows', fmt(workflows)], ['Websuchen', fmt(webSearch)], ['Bilder angeschaut', fmt(imgRead)]],
+      [
+        ['Meistgenutzte Tools', items(tools, 10)],
+        ['Häufigste Fehler', items(errTypes, 4)],
+        ['MCP-Server', top(mcp, 8).map(([k, v]) => [/^[0-9a-f-]{36}$/.test(k) ? `Connector ${k.slice(0, 8)}` : k, v])],
+        ['Subagent-Typen', items(agents, 6)],
+        ['Skills', items(skills, 8)],
+        ['Websites', items(domains, 8)],
       ],
-    },
-    {
-      title: 'Code und Befehle',
-      facts: [
+    ],
+    [
+      'Code und Befehle', 'code',
+      [
         ['Zeilen geschrieben', fmt([...extLines.values()].reduce((a, b) => a + b, 0))], ['Verschiedene Dateien', fmt(files.size)],
         ['Ordner', fmt(folders.size)], ['Git-Commits', fmt(commits)], ['Git-Pushes', fmt(pushes)],
       ],
-      bars: [
-        { title: 'Zeilen nach Dateityp', items: items(extLines, 8) },
-        { title: 'Meistbearbeitete Dateien', items: items(fileEdits, 6) },
-        { title: 'Slash-Commands', items: items(slash, 10) },
-        { title: 'Bash', items: items(bash, 10) },
-        { title: 'PowerShell', items: items(ps, 6) },
+      [
+        ['Zeilen nach Dateityp', items(extLines, 8)],
+        ['Meistbearbeitete Dateien', items(fileEdits, 6)],
+        ['Slash-Commands', items(slash, 10)],
+        ['Bash', items(bash, 10)],
+        ['PowerShell', items(ps, 6)],
       ],
-    },
+    ],
   ];
   return {
     sections,

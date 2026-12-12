@@ -101,17 +101,22 @@ try {
   // ultracore: the copied first task counts once, for the original session: 128.73 + 60
   const env = { ...process.env, CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_SESSION_ID: '' };
   const ultra = (...args) => execFileSync('node', [ULTRACORE, '--session', FORK, ...args], { encoding: 'utf8', env });
-  const dashboard = () => JSON.parse(fs.readFileSync(path.join(home, 'buildx', 'ultracore.html'), 'utf8').match(/const DATA = (.*);\r?\n/)[1]);
   const all = ultra();
   has(all, 'alle 2 Sessions');
   has(all, '**API-Kosten:** $188.73');
   has(all, '**Arbeitszeit:** 3 min 10 s'); // 2 min 50 s + 20 s
-  has(all, '| 1 | My Title | $128.73 | 2 min 50 s |');
-  has(all, '| 2 | first task | $60.00 | 20 s |');
+  has(all, '- Rangliste nach Kosten: 1. My Title $128.73, 2 min 50 s; 2. first task $60.00, 20 s');
+  has(all, '- Diese Session: Platz 2 von 2');
   has(all, '- Nachrichten: 3\n'); // first, second and fork task; the copy and /BuildX do not count
-  assert.deepStrictEqual(dashboard().ranking.map((r) => [r[0], r[4], r[6]]), [['My Title', '$128.73', false], ['first task', '$60.00', true]]);
   const ultraCard = ultra('--card');
-  has(ultraCard, 'SendUserFile');
+  // The card holds the same sections as the text.
+  const sections = JSON.parse(ultraCard.match(/const D=(\{.*?\}),K=/)[1]).s;
+  assert.deepStrictEqual(sections.map((x) => x[0]), ['Überblick', 'Limits', 'Sessions', 'Wann', 'Du', 'Claude', 'Tools', 'Code und Befehle']);
+  for (const [, , facts, lists] of sections) {
+    for (const [label, value] of facts) has(all, `- ${label}: ${value}`);
+    for (const [heading] of lists) has(all, `- ${heading}: `);
+  }
+  assert.ok(!fs.existsSync(path.join(home, 'buildx', 'ultracore.html')));
   has(ultraCard, 'mcp__visualize__show_widget');
   has(ultra('foo'), 'zeigt alle Statistiken');
 
@@ -165,7 +170,7 @@ try {
   has(lim, '5-Stunden-Limit erreicht: 1×');
   has(lim, 'Wochenlimit erreicht: 1×');
   has(lim, '**5-h-Verbrauch:** ~160 %');
-  has(lim, 'Max (dein Plan) 1× (gezählt), Pro 2× (geschätzt), Ultra 0× (kein Limit)'); // Pro: the windows with 100 % and 50 %
+  has(lim, 'Max (dein Plan) 1× (gezählt); Pro 2× (geschätzt); Ultra 0× (kein Limit)'); // Pro: the windows with 100 % and 50 %
   has(lim, 'Längste Serie: 1 Tage am Stück');
   // ultracore saves the value of a full window, so /BuildX can show the share: $160 of $100
   const share = execFileSync('node', [SCRIPT, '--card', '--session', ID, 'session'], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: plan } });

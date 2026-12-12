@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // BuildX - API cost, tokens and duration of Claude Code sessions.
-// Usage: node buildx.js [--card] [--session <id>] [last | session | all [rows]]
+// Usage: node buildx.js [--card] [--session <id>] [last | session | all [rows] | <period> | limits | abo [price] [start]]
 //   last (default): since the last prompt the user typed
 //   session:        the whole session
 //   all:            every session together, plus a ranking by cost (20 rows unless given)
+//   <period>:       heute, gestern, woche, monat, 14d, 3w ...: that period, with a ranking
+//   limits:         real limit hits, estimated 5-hour use, comparison with other plans
+//   abo:            shows or saves the subscription price for the comparison
 //   --card: adds the report as an HTML card, with instructions for Claude to show it in the chat
-// Reads the session transcripts in ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects). Read-only.
+// Reads the session transcripts in ~/.claude/projects (or $CLAUDE_CONFIG_DIR/projects). Read-only,
+// except that `abo` writes buildx.json next to the projects folder.
 
 'use strict';
 const fs = require('fs');
@@ -13,14 +17,19 @@ const path = require('path');
 const os = require('os');
 const readline = require('readline');
 const PRICING = require('./pricing.json');
+const limits = require('./limits.js');
+const subscription = require('./subscription.js');
 
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const PROJECTS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+const CONFIG_HOME = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const PROJECTS = path.join(CONFIG_HOME, 'projects');
 const LAST_WORDS = ['', 'last', 'prompt', 'letzter', 'letzten', 'letztes', 'letzte', 'zuletzt'];
 const SESSION_WORDS = ['session', 'sitzung', 'ganz', 'ganze', 'gesamt', 'full'];
 const ALL_WORDS = ['all', 'alle', 'alles', 'rangliste', 'ranking', 'top'];
 const ALL_FILLERS = ['session', 'sessions', 'sitzungen', 'und', 'von', 'liste'];
 const RANKING_ROWS = 20;
+const PERIOD_ROWS = 10;
+const DAY = 86400e3;
 
 // ---------- pricing ----------
 
@@ -138,7 +147,7 @@ function walk(dir, out) {
 async function eachRecord(file, fn) {
   const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
   for await (const line of rl) {
-    if (!/"(assistant|user|queued_command|model_call|derived-from|custom-title|ai-title)"/.test(line)) continue;
+    if (!/"(assistant|user|queued_command|model_call|derived-from|custom-title|ai-title|rate_limits)"/.test(line)) continue;
     let o;
     try { o = JSON.parse(line); } catch { continue; } // the last line can be half written
     fn(o);
@@ -197,6 +206,12 @@ async function readTranscript(file, data, isMain) {
     const time = Date.parse(o.timestamp);
     if (!time) return;
 
+    if (o.type === 'system') {
+      const reading = limits.readingFromUsage(o, time); // the answer of the /usage command
+      if (reading) data.readings.push(reading);
+      return;
+    }
+
     // Calls outside the conversation, for example the summary call of /compact.
     const call = o.attachment && o.attachment.type === 'model_call' ? o.attachment : null;
     if (call) {
@@ -238,6 +253,8 @@ async function readTranscript(file, data, isMain) {
       }
       return;
     }
+    const hit = limits.hitFromReply(o, time);
+    if (hit) data.hits.push(hit);
     // Placeholder replies are written when a session is reopened, possibly days later.
     if (m.model === '<synthetic>') return;
     if (!turn) turn = { start: time, end: time, buildx: false };
@@ -252,7 +269,7 @@ async function readTranscript(file, data, isMain) {
   closeTurn();
 }
 
-const newData = () => ({ calls: new Map(), spans: [], prompts: [], forkedFrom: new Set(), title: '' });
+const newData = () => ({ calls: new Map(), spans: [], prompts: [], forkedFrom: new Set(), title: '', hits: [], readings: [] });
 
 // A fork starts with a copy of the original conversation. Finds the copied calls and adds the
 // subagents that the original session had started before the fork, because only it stores them.
@@ -368,7 +385,7 @@ function timeLine(spans, from) {
   return `${duration(workTime(spans))} (${clock(from, otherDay)} bis ${clock(end, otherDay)}, total ${duration(end - from)})`;
 }
 
-function report({ title, s, time, notes }) {
+function report({ title, s, time, notes, extraLines = [] }) {
   const unpriced = s.unknown.size ? ' (unvollständig)' : '';
   const out = [
     `**${BRAND}: ${title}**`,
@@ -376,6 +393,7 @@ function report({ title, s, time, notes }) {
     `- **Arbeitszeit:** ${time}`,
     `- **API-Kosten:** ${usd(s.cost)}${unpriced}`,
     `- **Tokens:** ${num(s.total)}, davon ${num(s.tokens.output)} von Claude geschrieben`,
+    ...extraLines,
     '',
     '| | Tokens | Kosten |',
     '|---|---:|---:|',
@@ -405,42 +423,64 @@ const BRAND = 'BuildX Plugin by Convergent';
 const COLORS = { output: '#f47230', write: '#6a4ce2', read: '#00b894', input: '#257de0', search: '#ee7fac' };
 const MEDALS = ['#f2a600', '#9aa3ad', '#b87333']; // places 1 to 3
 
-// The report as a small HTML fragment for Claude's show_widget tool. Claude has to repeat it, so it
-// stays short: a script draws the bars from compact data.
-function card({ title, s, work, rows = [], currentId }) {
-  const tile = (icon, color, label, value) => `<div style="background:${color}22;border-radius:8px;padding:12px 14px">`
+// A small HTML fragment for Claude's show_widget tool. Claude has to repeat it, so it stays short:
+// a script draws the lists and the chart from compact data.
+//   tiles: [icon, color, label, value]   stack: [share, color]
+//   lists: [label, width in percent, value, color, extra]   chart: [label, height in percent, value]
+function shell({ title, summary, tiles, stack = [], lists, chart = [], foot }) {
+  const tile = ([icon, color, label, value]) => `<div style="background:${color}22;border-radius:8px;padding:12px 14px">`
     + `<div style="font-size:13px;color:var(--text-secondary)"><i class="ti ti-${icon}" style="color:${color};font-size:16px;vertical-align:-2px" aria-hidden="true"></i> ${label}</div>`
     + `<div style="font-size:24px;font-weight:500">${value}</div></div>`;
+  const json = (x) => JSON.stringify(x).replace(/</g, '\\u003c');
+  return `<h2 class="sr-only">BuildX: ${html(title)}, ${html(summary)}</h2>`
+    + '<div style="background:var(--surface-2);border:0.5px solid var(--border);border-radius:12px;padding:1rem 1.25rem">'
+    + `<div style="font-size:16px;font-weight:500"><i class="ti ti-receipt" style="color:${COLORS.output};font-size:20px;vertical-align:-3px" aria-hidden="true"></i> ${BRAND}</div>`
+    + `<div style="font-size:13px;color:var(--text-secondary);margin:2px 0 14px">${html(title)}</div>`
+    + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">${tiles.map(tile).join('')}</div>`
+    + (stack.length ? `<div style="display:flex;gap:2px;height:16px;margin-top:16px;border-radius:4px;overflow:hidden">${stack.map(([share, color]) => `<div style="flex:${share};background:${color}"></div>`).join('')}</div>` : '')
+    + '<div id="bx"></div>'
+    + (chart.length ? '<div id="bc" style="display:flex;gap:3px;height:120px;margin-top:12px;border-top:0.5px solid var(--border);padding-top:12px"></div>' : '')
+    + `<div style="font-size:12px;color:var(--text-secondary);margin-top:12px">${html(foot)}</div></div>`
+    + `<script>${json(lists)}.forEach((l,i)=>{const b=document.createElement('div');b.style.cssText='margin-top:10px;font-size:13px'+(i?';border-top:0.5px solid var(--border);padding-top:10px':'');for(const [n,w,c,k,t] of l){const r=document.createElement('div');r.style.cssText='display:grid;grid-template-columns:10px minmax(0,5fr) minmax(0,4fr) 84px 76px;gap:10px;align-items:center;padding:4px 0';const x=(v,s)=>{const e=document.createElement('span');e.textContent=v;e.style.cssText=s;r.append(e);return e};x('','height:10px;border-radius:3px;background:'+k);x(n,'overflow:hidden;text-overflow:ellipsis;white-space:nowrap');const e=x('','height:12px;border-radius:0 4px 4px 0;background:'+k+';width:'+w+'%');matchMedia('(prefers-reduced-motion:reduce)').matches||e.animate([{width:0},{width:w+'%'}],{duration:700,easing:'ease-out'});x(t,'text-align:right;color:var(--text-secondary)');x(c,'text-align:right');b.append(r)}bx.append(b)})`
+    + (chart.length ? `;${json(chart)}.forEach(([n,h,c],i,a)=>{const m=(s,p)=>{const e=document.createElement('div');e.style.cssText=s;p.append(e);return e};const d=m('flex:1;min-width:0;display:flex;flex-direction:column',bc);d.title=n+' '+c;const u=m('flex:1;display:flex;align-items:flex-end',d);m('width:100%;border-radius:4px 4px 0 0;background:${COLORS.input};height:'+h+'%',u);m('height:18px;font-size:11px;white-space:nowrap;color:var(--text-secondary)',d).textContent=i%Math.ceil(a.length/8)?'':n})` : '')
+    + '</script>';
+}
+
+const widths = (values) => {
+  const max = Math.max(...values) || 1;
+  return values.map((v) => (v > 0 ? Math.max(1, Math.round((100 * v) / max)) : 0));
+};
+
+function card({ title, s, work, rows = [], currentId, tiles = [], chart = [] }) {
   const parts = [['Output', 'output'], ['Cache geschrieben', 'write'], ['Cache gelesen', 'read'], ['Input neu', 'input']];
   if (s.searches) parts.push(['Websuche', 'search']);
-  // Each row: label, bar width in percent, cost, color, extra column.
-  const bars = (list) => {
-    const max = Math.max(...list.map((x) => x.cost)) || 1;
-    return list.map((x) => [x.label, Math.max(1, Math.round((100 * x.cost) / max)), usd(x.cost), x.color, x.extra]);
-  };
   const share = (cost) => {
     const percent = (100 * cost) / (s.cost || 1);
     return percent > 0 && percent < 1 ? '<1 %' : `${Math.round(percent)} %`;
   };
-  const data = [bars(parts.map(([label, key]) => ({ label, cost: s.costs[key], color: COLORS[key], extra: share(s.costs[key]) })))];
+  const partWidths = widths(parts.map(([, key]) => s.costs[key]));
+  const lists = [parts.map(([label, key], i) => [label, partWidths[i], usd(s.costs[key]), COLORS[key], share(s.costs[key])])];
   if (rows.length) {
-    data.push(bars(rows.map((r, i) => ({
-      label: `${i + 1}. ${r.title}${r.id === currentId ? ' (diese)' : ''}`, cost: r.cost, color: MEDALS[i] || '#257de0', extra: duration(r.work),
-    }))));
+    const rowWidths = widths(rows.map((r) => r.cost));
+    lists.push(rows.map((r, i) => [
+      `${i + 1}. ${r.title}${r.id === currentId ? ' (diese)' : ''}`, rowWidths[i], usd(r.cost), MEDALS[i] || COLORS.input, duration(r.work),
+    ]));
   }
-  const stack = parts.filter(([, key]) => s.costs[key] > 0)
-    .map(([, key]) => `<div style="flex:${((100 * s.costs[key]) / s.cost).toFixed(1)};background:${COLORS[key]}"></div>`).join('');
   const models = [...s.models.keys()].map((m) => m.replace('claude-', ''));
-  const foot = `${num(s.requests)} API-Anfragen, ${models.length > 3 ? `${models.length} Modelle` : models.join(', ')}${s.unknown.size ? ', Kosten unvollständig' : ''}`;
-  return `<h2 class="sr-only">BuildX: ${html(title)}, ${usd(s.cost)}</h2>`
-    + '<div style="background:var(--surface-2);border:0.5px solid var(--border);border-radius:12px;padding:1rem 1.25rem">'
-    + `<div style="font-size:16px;font-weight:500"><i class="ti ti-receipt" style="color:${COLORS.output};font-size:20px;vertical-align:-3px" aria-hidden="true"></i> ${BRAND}</div>`
-    + `<div style="font-size:13px;color:var(--text-secondary);margin:2px 0 14px">${html(title)}</div>`
-    + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">${tile('clock', COLORS.input, 'Arbeitszeit', duration(work))}${tile('coin', COLORS.output, 'API-Kosten', usd(s.cost))}${tile('stack-2', COLORS.write, 'Tokens', short(s.total))}</div>`
-    + `<div style="display:flex;gap:2px;height:16px;margin-top:16px;border-radius:4px;overflow:hidden">${stack}</div>`
-    + '<div id="bx"></div>'
-    + `<div style="font-size:12px;color:var(--text-secondary);margin-top:12px">${html(foot)}</div></div>`
-    + `<script>${JSON.stringify(data).replace(/</g, '\\u003c')}.forEach((l,i)=>{const b=document.createElement('div');b.style.cssText='margin-top:10px;font-size:13px'+(i?';border-top:0.5px solid var(--border);padding-top:10px':'');for(const [n,w,c,k,t] of l){const r=document.createElement('div');r.style.cssText='display:grid;grid-template-columns:10px minmax(0,5fr) minmax(0,4fr) 84px 76px;gap:10px;align-items:center;padding:4px 0';const x=(v,s)=>{const e=document.createElement('span');e.textContent=v;e.style.cssText=s;r.append(e);return e};x('','height:10px;border-radius:3px;background:'+k);x(n,'overflow:hidden;text-overflow:ellipsis;white-space:nowrap');const e=x('','height:12px;border-radius:0 4px 4px 0;background:'+k+';width:'+w+'%');matchMedia('(prefers-reduced-motion:reduce)').matches||e.animate([{width:0},{width:w+'%'}],{duration:700,easing:'ease-out'});x(t,'text-align:right;color:var(--text-secondary)');x(c,'text-align:right');b.append(r)}bx.append(b)})</script>`;
+  return shell({
+    title,
+    summary: usd(s.cost),
+    tiles: [
+      ['clock', COLORS.input, 'Arbeitszeit', duration(work)],
+      ['coin', COLORS.output, 'API-Kosten', usd(s.cost)],
+      ['stack-2', COLORS.write, 'Tokens', short(s.total)],
+      ...tiles,
+    ],
+    stack: parts.filter(([, key]) => s.costs[key] > 0).map(([, key]) => [((100 * s.costs[key]) / s.cost).toFixed(1), COLORS[key]]),
+    lists,
+    chart,
+    foot: `${num(s.requests)} API-Anfragen, ${models.length > 3 ? `${models.length} Modelle` : models.join(', ')}${s.unknown.size ? ', Kosten unvollständig' : ''}${tiles.length ? '. Mehr zu den Limits: /BuildX limits' : ''}`,
+  });
 }
 
 // What Claude gets to read when the report is shown as a card.
@@ -466,7 +506,7 @@ function ownSpans(spans, calls, copiedUntil) {
     .map((x) => ({ start: Math.max(x.start, copiedUntil), end: x.end }));
 }
 
-function ranking(rows, limit, currentId) {
+function ranking(rows, limit, currentId, hint = true) {
   const shown = rows.slice(0, limit);
   const out = [
     `**Rangliste nach Kosten${rows.length > shown.length ? ` (Top ${shown.length} von ${num(rows.length)})` : ''}**`,
@@ -484,55 +524,193 @@ function ranking(rows, limit, currentId) {
     out.push(`| | Übrige ${num(rest.length)} Sessions | | ${usd(sum('cost'))} | ${short(sum('tokens'))} | ${duration(sum('work'))} |`);
     const place = rows.findIndex((r) => r.id === currentId);
     if (place >= limit) out.push('', `Diese Session liegt auf Platz ${num(place + 1)}.`);
-    out.push('', `Alle anzeigen: \`/BuildX all ${rows.length}\``);
+    if (hint) out.push('', `Alle anzeigen: \`/BuildX all ${rows.length}\``);
   }
   return out.join('\n');
 }
 
-// Totals and ranking of every session. A fork repeats calls of its original session; they count
-// once, for the original, because sessions are read from oldest to newest.
-async function reportAll(limit, currentId) {
-  const counted = new Map();
-  const rows = [];
+// Reads every session. A fork repeats calls of its original session; they count once, for the
+// original, because sessions are read from oldest to newest.
+async function collectAll() {
+  const counted = new Set();
+  const all = { sessions: [], calls: [], hits: [], readings: limits.cachedReading(CONFIG_HOME) };
   for (const { id, main, extra } of allSessions()) {
     const data = newData();
     for (const f of main) await readTranscript(f, data, true);
     for (const f of extra) await readTranscript(f, data, false);
+    all.hits.push(...data.hits);
+    all.readings.push(...data.readings);
     let copiedUntil = 0;
     const calls = [];
     for (const [key, c] of data.calls) {
       if (counted.has(key)) { copiedUntil = Math.max(copiedUntil, c.time); continue; }
-      counted.set(key, c);
+      counted.add(key);
+      c.cost = summarize([c]).cost;
       calls.push(c);
+      all.calls.push(c);
     }
     if (!calls.length) continue;
-    const s = summarize(calls);
-    const firstPrompt = data.prompts.length ? data.prompts[0].text : '';
-    rows.push({
+    all.sessions.push({
       id,
-      title: excerpt(data.title || firstPrompt, 50) || 'Ohne Titel',
-      from: calls.reduce((a, c) => Math.min(a, c.time), Infinity),
-      cost: s.cost,
-      tokens: s.total,
-      work: workTime(copiedUntil ? ownSpans(data.spans, calls, copiedUntil) : data.spans),
+      title: excerpt(data.title || (data.prompts.length ? data.prompts[0].text : ''), 50) || 'Ohne Titel',
+      calls,
+      spans: copiedUntil ? ownSpans(data.spans, calls, copiedUntil) : data.spans,
     });
   }
-  if (!rows.length) return { text: 'BuildX: Es gibt noch keine Session mit API-Anfragen.' };
+  all.calls.sort((a, b) => a.time - b.time);
+  return all;
+}
+
+function startOfDay(time, days = 0) {
+  const d = new Date(time);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+}
+
+// Cost per day, or per week when there are more than 31 days.
+function costChart(calls, from, to) {
+  const step = (to - from) / DAY > 31.5 ? 7 : 1;
+  const bins = [];
+  for (let t = startOfDay(from); t < to; t = startOfDay(t, step)) bins.push({ start: t, cost: 0 });
+  if (bins.length < 2) return { step, bins: [] };
+  for (const c of calls) {
+    let i = bins.length - 1;
+    while (i > 0 && bins[i].start > c.time) i--;
+    bins[i].cost += c.cost;
+  }
+  return { step, bins };
+}
+
+const shortDay = (time) => day(time).replace(/\d{4}$/, '');
+const times = (n) => `${n >= 10 ? num(n) : n.toFixed(1)}×`;
+
+// Totals and ranking of all sessions, or of the part of them that lies in one period.
+async function reportAll(limit, currentId, period) {
+  const all = await collectAll();
+  const inside = (t) => !period || (t >= period.from && t < period.to);
+  const rows = [];
+  for (const { id, title, calls, spans } of all.sessions) {
+    const own = calls.filter((c) => inside(c.time));
+    if (!own.length) continue;
+    const s = summarize(own);
+    const clipped = period
+      ? spans.map((x) => ({ start: Math.max(x.start, period.from), end: Math.min(x.end, period.to) })).filter((x) => x.end > x.start)
+      : spans;
+    rows.push({ id, title, from: own.reduce((a, c) => Math.min(a, c.time), Infinity), cost: s.cost, tokens: s.total, work: workTime(clipped) });
+  }
+  if (!rows.length) {
+    return { text: period ? `BuildX: Keine API-Anfragen im Zeitraum „${period.name}“.` : 'BuildX: Es gibt noch keine Session mit API-Anfragen.' };
+  }
   rows.sort((a, b) => b.cost - a.cost);
-  const from = rows.reduce((a, r) => Math.min(a, r.from), Infinity);
+  const calls = all.calls.filter((c) => inside(c.time));
+  const now = Date.now();
+  const from = period ? period.from : calls[0].time;
+  const to = period ? Math.min(period.to, now) : now;
   const work = rows.reduce((a, r) => a + r.work, 0);
-  const title = `alle ${num(rows.length)} Sessions`;
-  const s = summarize(counted.values());
+  const title = period ? `${period.name}, Sessions: ${num(rows.length)}` : `alle ${num(rows.length)} Sessions`;
+  const s = summarize(calls);
+
+  const plan = subscription.load(CONFIG_HOME);
+  const paid = subscription.paid(plan, from, period ? period.to : to, Boolean(period));
+  const usage = limits.analyze(all, inside);
+  const extraLines = [];
+  const tiles = [];
+  if (paid) {
+    extraLines.push(`- **Abo-Vergleich:** ${usd(s.cost)} API-Wert für ${usd(paid)} Abo, also ${times(s.cost / paid)} (${plan.label})`);
+    tiles.push(['trophy', COLORS.read, 'Abo-Wert', times(s.cost / paid)]);
+  }
+  extraLines.push(`- **Limits:** ${num(usage.hits5h)}× 5-Stunden-Limit und ${num(usage.hitsWeek)}× Wochenlimit erreicht`);
+  tiles.push(['ban', COLORS.search, 'Limit-Treffer', `${num(usage.hits5h + usage.hitsWeek)}×`]);
+  if (usage.points) {
+    extraLines.push(`- **5-Stunden-Verbrauch:** rund ${num(usage.percent)} % zusammengezählt, in ${num(usage.windows.length)} Fenstern (geschätzt)`);
+    tiles.push(['gauge', MEDALS[0], '5-h-Verbrauch', `~${num(usage.percent)} %`]);
+  }
+  const { step, bins } = costChart(calls, from, to);
   const total = report({
     title,
     s,
-    time: `${duration(work)}, alle Sessions zusammengezählt (seit ${day(from)})`,
+    time: `${duration(work)}, alle Sessions zusammengezählt (${period ? `${day(from)} bis ${day(to - 1)}` : `seit ${day(from)}`})`,
     notes: [],
+    extraLines,
   });
+  const unit = step === 7 ? 'Woche ab' : 'Tag';
+  const binText = bins.length
+    ? `\n\n| ${unit} | Kosten |\n|---|---:|\n${bins.map((b) => `| ${shortDay(b.start)} | ${usd(b.cost)} |`).join('\n')}`
+    : '';
+  const heights = widths(bins.map((b) => b.cost));
   return {
-    text: `${total}\n\n${ranking(rows, limit, currentId)}`,
-    cardHtml: card({ title, s, work, rows: rows.slice(0, limit), currentId }),
+    text: `${total}${binText}\n\n${ranking(rows, limit, currentId, !period)}`,
+    cardHtml: card({
+      title, s, work, tiles, currentId, rows: rows.slice(0, limit), chart: bins.map((b, i) => [shortDay(b.start), heights[i], usd(b.cost)]),
+    }),
   };
+}
+
+// Real limit hits, the estimated use of every 5-hour window, and the same use on other plans.
+async function reportLimits() {
+  const all = await collectAll();
+  if (!all.calls.length) return { text: 'BuildX: Es gibt noch keine Session mit API-Anfragen.' };
+  const plan = subscription.load(CONFIG_HOME);
+  const u = limits.analyze(all, () => true);
+  const title = `Limits seit ${day(all.calls[0].time)}`;
+  const plans = [
+    { name: plan.title ? `${plan.title} (dein Plan)` : 'Dein Plan', hits: u.hits5h, kind: 'gezählt' },
+    ...limits.otherPlans(u, plan.name).map((x) => ({ name: x.title, hits: x.hits, kind: x.noLimit ? 'kein Limit' : 'geschätzt' })),
+  ];
+  const count = (test) => u.windows.filter((w) => test(w.percent)).length;
+  const ranges = [
+    ...[[0, 25], [25, 50], [50, 75], [75, 100]].map(([lo, hi]) => [`${lo} bis ${hi} %`, count((p) => p >= lo && p < hi)]),
+    ['Limit erreicht', count((p) => p >= 100)],
+  ];
+  const note = u.points
+    ? `Prozente geschätzt aus ${num(u.points)} Messpunkten. Andere Pläne: gleicher Verbrauch, nur das 5-Stunden-Limit (Pro ist ein Fünftel von Max). Ultra hat für verifizierte Konten keins, aber ein Wochenlimit.`
+    : 'Für den Verbrauch in Prozent fehlt noch ein Messpunkt, zum Beispiel ein erreichtes Limit.';
+  const out = [
+    `**${BRAND}: ${title}**`,
+    '',
+    `- **5-Stunden-Limit erreicht:** ${num(u.hits5h)}×`,
+    `- **Wochenlimit erreicht:** ${num(u.hitsWeek)}×`,
+  ];
+  if (u.points) {
+    out.push(
+      `- **5-Stunden-Verbrauch:** rund ${num(u.percent)} % zusammengezählt, in ${num(u.windows.length)} Fenstern, im Schnitt ${num(u.percent / u.windows.length)} %`,
+      '',
+      '| Plan | 5-Stunden-Limit erreicht | |',
+      '|---|---:|---|',
+      ...plans.map((x) => `| ${x.name} | ${num(x.hits)}× | ${x.kind} |`),
+      '',
+      '| Verbrauch im Fenster | Fenster |',
+      '|---|---:|',
+      ...ranges.map(([name, n]) => `| ${name} | ${num(n)} |`),
+    );
+  }
+  out.push('', note);
+
+  const planColors = { Pro: COLORS.output, Max: COLORS.input, Ultra: COLORS.read };
+  const rangeColors = [COLORS.read, COLORS.input, MEDALS[0], COLORS.output, '#ec4647'];
+  const planWidths = widths(plans.map((x) => x.hits));
+  const rangeWidths = widths(ranges.map((x) => x[1]));
+  const lists = [plans.map((x, i) => [`Limit-Treffer ${x.name}`, planWidths[i], `${num(x.hits)}×`, planColors[x.name.split(' ')[0]] || COLORS.search, x.kind])];
+  const tiles = [
+    ['ban', COLORS.search, '5-h-Limit', `${num(u.hits5h)}×`],
+    ['calendar-week', COLORS.write, 'Wochenlimit', `${num(u.hitsWeek)}×`],
+  ];
+  if (u.points) {
+    tiles.push(['gauge', MEDALS[0], '5-h-Verbrauch', `~${num(u.percent)} %`]);
+    lists.push(ranges.map(([name, n], i) => [`Fenster: ${name}`, rangeWidths[i], num(n), rangeColors[i], `${Math.round((100 * n) / u.windows.length)} %`]));
+  }
+  return { text: out.join('\n'), cardHtml: shell({ title, summary: `${num(u.hits5h)} Treffer`, tiles, lists, foot: note }) };
+}
+
+// "heute", "gestern", "woche", "monat", "14d", "3w" or "2m" as { name, from, to }, or null.
+function parsePeriod(words, now = Date.now()) {
+  const word = words.filter((w) => !['letzte', 'letzten', 'die'].includes(w)).join('');
+  const end = startOfDay(now, 1);
+  if (['gestern', 'yesterday'].includes(word)) return { name: 'gestern', from: startOfDay(now, -1), to: startOfDay(now) };
+  const m = word.match(/^(\d{1,3})(d|t|tage|days|w|wochen|weeks|m|monate|months)$/);
+  const days = { heute: 1, today: 1, woche: 7, week: 7, monat: 30, month: 30, jahr: 365, year: 365 }[word]
+    || (m ? Number(m[1]) * { d: 1, t: 1, w: 7, m: 30 }[m[2][0]] : 0);
+  if (!days) return null;
+  return { name: days === 1 ? 'heute' : `letzte ${days} Tage`, from: startOfDay(now, 1 - days), to: end };
 }
 
 // ---------- main ----------
@@ -549,20 +727,27 @@ function parseArgs(argv) {
   const words = rest.join(' ').toLowerCase().split(/[\s,]+/).filter(Boolean);
   const names = words.filter((w) => !/^\d+$/.test(w));
   const numbers = words.filter((w) => /^\d+$/.test(w));
+  const input = rest.join(' ').trim();
+  if (words[0] === 'abo') return { session, asCard, mode: 'abo', words: words.slice(1), input };
+  if (words.length && words.every((w) => ['limit', 'limits'].includes(w))) return { session, asCard, mode: 'limits', input };
+  const period = parsePeriod(words);
+  if (period) return { session, asCard, mode: 'period', period, rows: PERIOD_ROWS, input };
   let mode = null;
   if (numbers.length < 2 && names.some((w) => ALL_WORDS.includes(w)) && names.every((w) => ALL_WORDS.includes(w) || ALL_FILLERS.includes(w))) mode = 'all';
   else if (words.every((w) => LAST_WORDS.includes(w))) mode = 'last';
   else if (words.every((w) => SESSION_WORDS.includes(w))) mode = 'session';
-  return { session, asCard, mode, rows: Number(numbers[0]) || RANKING_ROWS, input: rest.join(' ').trim() };
+  return { session, asCard, mode, rows: Number(numbers[0]) || RANKING_ROWS, input };
 }
 
-async function buildReport({ session, mode, rows, input }) {
+async function buildReport({ session, mode, rows, input, period, words }) {
   if (!mode) {
-    return { text: `BuildX kennt "${excerpt(input)}" nicht. Erlaubt: \`/BuildX last\` (seit letztem Prompt), \`/BuildX session\` (ganze Session) oder \`/BuildX all\` (alle Sessions mit Rangliste).` };
+    return { text: `BuildX kennt "${excerpt(input)}" nicht. Erlaubt: \`/BuildX last\` (seit letztem Prompt), \`/BuildX session\` (ganze Session), \`/BuildX all\` (alle Sessions mit Rangliste), ein Zeitraum wie \`/BuildX heute\`, \`7d\` oder \`monat\`, \`/BuildX limits\` und \`/BuildX abo\`.` };
   }
   const notes = [];
   let id = [session, process.env.CLAUDE_CODE_SESSION_ID].find((x) => SESSION_ID.test(x || ''));
-  if (mode === 'all') return reportAll(rows, id);
+  if (mode === 'abo') return { text: subscription.command(CONFIG_HOME, words) };
+  if (mode === 'limits') return reportLimits();
+  if (mode === 'all' || mode === 'period') return reportAll(rows, id, period);
   if (!id) {
     id = newestSession();
     notes.push('Session-ID nicht erhalten, darum die neueste Session dieses Ordners genommen.');
@@ -618,4 +803,4 @@ async function main() {
 if (require.main === module) {
   main().catch((e) => { console.log(`BuildX-Fehler: ${e.message}`); });
 }
-module.exports = { newData, addOriginal, readTranscript, summarize, workTime, findSessionFiles, promptText, parseArgs };
+module.exports = { newData, addOriginal, readTranscript, summarize, workTime, findSessionFiles, promptText, parseArgs, collectAll, parsePeriod };

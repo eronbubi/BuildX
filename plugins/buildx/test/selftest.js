@@ -126,6 +126,66 @@ try {
   has(cardOut, '<text>\n' + run(ID, 'all').trim() + '\n</text>');
   assert.ok(!run(ID, '--card', '5h').includes('<card>'));
 
+  // Limits, periods and subscription, in a separate home. Opus 5.5 output: 1M tokens = $20.
+  const plan = path.join(home, 'plan');
+  const write2 = (id, records) => write(path.join(plan, 'projects', 'demo', id + '.jsonl'), records);
+  const run2 = (...args) => execFileSync('node', [SCRIPT, '--session', ID, ...args], {
+    encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: plan, CLAUDE_CODE_SESSION_ID: '' },
+  });
+  const refused = (s, type, reset) => ({
+    type: 'assistant', uuid: 'h' + s, timestamp: at(s), error: 'rate_limit', isApiErrorMessage: true,
+    quotaLimits: { status: 'rejected', rateLimitType: type, resetsAt: (T0 + reset * 1000) / 1000 },
+    message: { id: 'h' + s, model: '<synthetic>', content: [], usage: usage() },
+  });
+  const H = 3600;
+  write2(ID, [
+    human(60, 'work'),
+    // Window 1 (0 h to 5 h): hits the limit at $100, two refused requests are one hit.
+    reply(120, 'w1', 'claude-opus-5-5', { output: 5 * M }),
+    refused(200, 'five_hour', 5 * H), refused(300, 'five_hour', 5 * H),
+    // Window 2 (6 h to 11 h): $50 = 50 %. Window 3 (12 h to 17 h): $10 = 10 %.
+    human(6 * H, 'more'), reply(6 * H + 60, 'w2', 'claude-opus-5-5', { output: 2.5 * M }),
+    human(12 * H, 'less'), reply(12 * H + 60, 'w3', 'claude-opus-5-5', { output: 0.5 * M }),
+    refused(12 * H + 90, 'seven_day', 90 * H),
+  ]);
+  fs.writeFileSync(path.join(plan, '.claude.json'), JSON.stringify({
+    oauthAccount: { organizationRateLimitTier: 'default_claude_max_5x', subscriptionCreatedAt: at(0) },
+  }));
+  const lim = run2('limits');
+  has(lim, '**5-Stunden-Limit erreicht:** 1×');
+  has(lim, '**Wochenlimit erreicht:** 1×');
+  has(lim, 'rund 160 % zusammengezählt, in 3 Fenstern');
+  has(lim, '| Max (dein Plan) | 1× | gezählt |');
+  has(lim, '| Pro | 2× | geschätzt |'); // a fifth of Max: the windows with 100 % and 50 %
+  has(lim, '| Ultra | 0× | kein Limit |');
+  has(run2('--card', 'limits'), '["Limit-Treffer Pro",100,"2×"');
+  has(run2('abo'), 'Max, $100 pro Monat laut Preisliste, seit 1.12.2026');
+  has(run2('abo', 'zehn'), 'So geht es');
+  has(run2('abo', '80', '01.12.2026'), 'gespeichert: Max, $80 pro Monat, seit 1.12.2026');
+
+  const { paid } = require('../scripts/subscription.js');
+  const aug28 = new Date(2026, 7, 28).getTime();
+  assert.strictEqual(paid({ price: 100, start: aug28 }, 0, new Date(2026, 11, 12).getTime(), false), 400); // 28.8., 28.9., 28.10., 28.11.
+  const { parsePeriod } = require('../scripts/buildx.js');
+  const now = new Date(2026, 11, 12, 15).getTime();
+  const span = (...words) => { const p = parsePeriod(words, now); return p && [new Date(p.from).getDate(), new Date(p.to).getDate()]; };
+  assert.deepStrictEqual(span('heute'), [12, 13]);
+  assert.deepStrictEqual(span('gestern'), [11, 12]);
+  assert.deepStrictEqual(span('7d'), [6, 13]);
+  assert.deepStrictEqual(span('letzte', 'woche'), [6, 13]);
+  assert.strictEqual(span('5h'), null);
+  assert.strictEqual(span(), null);
+
+  // A session from today, to test a period from start to end.
+  const today = new Date(); today.setHours(0, 0, 1, 0);
+  const recent = (r, plus) => ({ ...r, timestamp: new Date(today.getTime() + plus).toISOString() });
+  write2(FORK, [recent(human(0, 'today'), 0), recent(reply(0, 'n1', 'claude-opus-5-5', { output: M }), 1)]);
+  const day1 = run2('heute');
+  has(day1, 'heute, Sessions: 1**');
+  has(day1, '**API-Kosten:** $20.00');
+  has(day1, '$20.00 API-Wert für $2.63 Abo, also 7.6×'); // 80 / 30.4375
+  has(run2('7d'), '| Tag | Kosten |');
+
   for (const wrong of ['5h', 'session 5', 'all 5 6', 'all foo']) has(run(ID, wrong), 'Erlaubt:');
   has(run('00000000-0000-4000-8000-00000000000f'), 'noch kein Transcript');
   console.log('BuildX selftest: all checks passed');

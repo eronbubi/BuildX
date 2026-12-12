@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "buildx",
-      "description": "/BuildX [last | session | all] shows what the work would have cost on the API, how many tokens Claude used and how long it took, since your last prompt, for the whole session or for all sessions with a ranking.",
+      "description": "/BuildX shows how long Claude worked, how many tokens it used and what that would have cost on the API: since your last prompt, per session, per period or for all sessions, with a subscription comparison and limit statistics.",
       "category": "productivity",
       "author": { "name": "eronbubi" },
       "source": "./plugins/buildx"

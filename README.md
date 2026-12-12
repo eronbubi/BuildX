@@ -43,6 +43,10 @@ Then start a new session, or type `/reload-plugins` in an open one.
 | `/BuildX session` | The whole session |
 | `/BuildX all` | All sessions together, with the 20 most expensive ones ranked |
 | `/BuildX all 100` | The same with 100 rows |
+| `/BuildX heute`, `gestern`, `7d`, `3w`, `monat` | One period, with the cost per day and the 10 most expensive sessions |
+| `/BuildX limits` | How often you hit your plan limits, and how often you would have on other plans |
+| `/BuildX abo` | The subscription price used for the comparison |
+| `/BuildX abo 100 2026-08-28` | Saves your own price per month and start date |
 
 Claude Code lists the command as `/buildx:BuildX`. The short form works too, through a small hook.
 
@@ -63,17 +67,26 @@ The report is in German. The text version with made-up numbers:
 > | Cache geschrieben | 150'000 | $1.20 |
 > | Cache gelesen | 4'450'000 | $0.890 |
 
+Periods and `all` also compare the API cost with your subscription and count your limit hits.
+
 It also lists the cost per model, the share of subagents and the cost of web searches.
 
 ## How it counts
 
-BuildX reads the transcripts that Claude Code keeps in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`). It changes nothing there and sends nothing to other services. The finished report goes into your chat, where Claude shows it.
+BuildX reads the transcripts that Claude Code keeps in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`). It changes nothing there, apart from the price you save with `/BuildX abo`, and sends nothing to other services. The finished report goes into your chat, where Claude shows it.
 
 - **Tokens:** one API response is stored as several lines, and its usage is counted once. Subagents and `/compact` are included.
 - **Working time:** runs from a prompt to the last reply or tool result. Parallel subagents count once, and idle time between prompts is left out. Waiting for a permission prompt counts, because the transcript does not mark it.
 - **Last prompt:** starts at the last prompt Claude worked on and leaves `/BuildX` itself out.
 - **Forks:** `/BuildX session` includes the copied part and says how much it cost. `/BuildX all` counts it once, for the original session.
 - **All sessions:** covers the transcripts still on your computer. About 3 GB take around 20 seconds.
+
+## Subscription and limits
+
+- **Subscription:** BuildX reads your plan from Claude Code's own settings and uses its list price (Pro $20, Max $100, Ultra $200). Claude Code stores no payments, so enter your own price with `/BuildX abo` if it differs. It is saved in `~/.claude/buildx.json`.
+- **Limit hits** are counted, not estimated: Claude Code writes every refused request to the transcript. Several refusals in one window are one hit.
+- **5-hour use in percent** is an estimate, because transcripts do not say how full a window was. BuildX takes the API value of windows that hit the limit, plus readings of `/usage`, as known points and compares every other window with the nearest ones. Anthropic can change limits at any time, and use outside Claude Code is not visible.
+- **Other plans:** the same estimated use, measured against the 5-hour limit of that plan. [Max has five times the limit of Pro](https://claude.com/pricing). Ultra has no 5-hour limit for verified accounts. Weekly limits of other plans are not calculated.
 
 ## Accuracy
 
